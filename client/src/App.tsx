@@ -271,8 +271,48 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Vid
   );
 }
 
+/* Prefetched resolve cache keys, one per video per session: a card
+   the viewer lingers on warms its resolve so opening the video
+   starts playback instead of waiting on the server round-trip. */
+const prefetchedResolveIds = new Set<string>();
 function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, onToggleLike, onOpenListing }: { v: Video; onOpen: (v: Video) => void; wide?: boolean; rank?: number; badge?: string; hideMeta?: boolean; priority?: boolean; liked?: boolean; onToggleLike?: () => void; onOpenListing?: (l: Listing) => void }) {
   const cardBadge = badge ?? (v.featured ? "FEATURED" : v.badgeNew ? "NEW" : undefined);
+  /* Warm the server-side resolve for this video once the card has
+     been on screen for a beat (a fast scroll-past never prefetches,
+     so the server only does work for videos the viewer actually
+     stops on). The EmbedPlayer then finds the resolve already
+     cached and starts the native player at once. */
+  const queryClient = useQueryClient();
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el || prefetchedResolveIds.has(v.id)) return;
+    let timer: number | null = null;
+    const io = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (en.isIntersecting) {
+          if (timer == null) timer = window.setTimeout(() => {
+            if (prefetchedResolveIds.has(v.id)) return;
+            try {
+              const emb = v.embedUrl ? resolveEmbed(v.embedUrl) : null;
+              if (!emb || emb.kind !== "iframe") return;
+              const u = new URL(emb.src);
+              const gated = /(^|\.)freepornvideo\.sex$|(^|\.)xnxx\.com$|(^|\.)freepornvideos\.xxx$|(^|\.)youporn\.com$|(^|\.)perfectgirls\.xxx$|(^|\.)joysporn\.com$/i.test(u.hostname);
+              if (!gated) return;
+              prefetchedResolveIds.add(v.id);
+              void queryClient.prefetchQuery({ queryKey: ["embedFile", v.id], queryFn: () => api.resolveEmbedFile({ embedUrl: emb.src }), staleTime: 5 * 60_000 });
+            } catch { /* never break the card */ }
+          }, 400);
+        } else if (timer != null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+      }
+    }, { threshold: 0.25 });
+    io.observe(el);
+    return () => { io.disconnect(); if (timer != null) window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v.id]);
   /* .xxx shows the channel first, then every model, under the title —
      each a link to that model/channel page. */
   const models = [...new Set([v.creator, ...v.models].filter(Boolean))];
@@ -304,7 +344,7 @@ function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, on
     if (Math.abs(t.clientX - p.x) > 12 || Math.abs(t.clientY - p.y) > 12) cancelPress();
   };
   return (
-    <div className="group w-full text-left">
+    <div ref={cardRef} className="group w-full text-left">
       <div className="relative">
         <button type="button" onClick={() => { if (longPressed.current) { longPressed.current = false; return; } onOpen(v); }} onTouchStart={startPress} onTouchMove={movePress} onTouchEnd={cancelPress} onTouchCancel={cancelPress} onContextMenu={(e) => e.preventDefault()} className="block w-full select-none text-left transition duration-150 active:scale-[0.97] active:opacity-75" aria-label={`Watch: ${v.title}`}>
           <Thumb v={v} rank={rank} wide={wide} badge={cardBadge} priority={priority} forcePreview={pressPreview} />
@@ -1012,10 +1052,31 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     if (!isGatedIframe || fileFailed) return;
     /* A re-resolve that itself failed leaves no fresh data to adopt:
        the embed player is the last resort, not an endless wait. */
-    if (freshAdoptRef.current.armed && fileQ.isError) {
-      freshAdoptRef.current = { armed: false, dataAt: 0 };
-      setFileFailed(true);
-      return;
+    if (fileQ.isError) {
+      if (freshAdoptRef.current.armed) {
+        freshAdoptRef.current = { armed: false, dataAt: 0 };
+        setFileFailed(true);
+        return;
+      }
+      if (!fileQ.data) {
+        /* The first resolve failed after its retries and left no
+           usable data at all: the old code just returned here, so
+           the player sat on the poster/spinner with no way forward
+           (the "sometimes plays, sometimes doesn't" the owner
+           reported). Spend the one re-resolve; a second failure
+           goes to the embed player. */
+        if (retries < 1) {
+          freshAdoptRef.current = { armed: true, dataAt: fileQ.dataUpdatedAt ?? 0 };
+          setRetries(1);
+          setRetryNonce((n) => n + 1);
+          void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
+        } else {
+          setFileFailed(true);
+        }
+        return;
+      }
+      /* Stale data exists from an earlier visit: fall through and
+         play from it instead of failing. */
     }
     const d = fileQ.data;
     if (!d) return;
@@ -1115,6 +1176,44 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     freshAdoptRef.current = { armed: true, dataAt: fileQ.dataUpdatedAt ?? 0 };
     setSelLabel(null);
     setRetries(1);
+    setRetryNonce((n) => n + 1);
+    void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
+  };
+  /* A stalled stream used to spin forever: no error event fires when
+     the network just stops delivering. If the player has been asked
+     to play and sits buffering for 20 s straight, treat it as a
+     failure — a fresh resolve (fresh signed URLs), then the embed.
+     Other streams from the same resolve share the session, so the
+     stall skips straight to the re-resolve instead of trying them. */
+  useEffect(() => {
+    if (!nativeSrc || fileFailed || !waiting || !started) return;
+    const t = window.setTimeout(() => {
+      const el = videoRef.current;
+      if (el) resumeRef.current = { t: el.currentTime || 0, playing: !el.paused };
+      if (retries < 1) {
+        freshAdoptRef.current = { armed: true, dataAt: fileQ.dataUpdatedAt ?? 0 };
+        setSelLabel(null);
+        setRetries(1);
+        setRetryNonce((n) => n + 1);
+        void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
+      } else {
+        setFileFailed(true);
+      }
+    }, 20000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, started, nativeSrc, fileFailed]);
+  /* Retry the native player from the iframe fallback: the source's
+     embed sometimes answers "video not found" on a transient failure,
+     and the viewer had no way back to our own player except leaving
+     the page. Resets the chain and re-resolves from scratch. */
+  const retryNative = () => {
+    setFileFailed(false);
+    setRetries(0);
+    setSelLabel(null);
+    setPinned(null);
+    triedLabelsRef.current = new Set();
+    freshAdoptRef.current = { armed: false, dataAt: 0 };
     setRetryNonce((n) => n + 1);
     void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
   };
@@ -1439,7 +1538,8 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
                 toggle at its right end (the embed's own play/volume
                 controls stay inside the iframe). The bar itself lets
                 clicks through to the iframe; only the button takes them. */}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-end bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 text-white">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-end gap-1 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 text-white">
+              <button type="button" onClick={retryNative} className="pointer-events-auto rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold text-white transition active:scale-95">Try our player</button>
               <button type="button" aria-label={isFs ? "Exit fullscreen" : "Fullscreen"} aria-pressed={isFs} onClick={toggleFullscreen} className="pointer-events-auto p-1.5 transition active:scale-90"><Icon n={isFs ? "compress" : "expand"} size={20} /></button>
             </div>
           </>
@@ -1569,6 +1669,14 @@ export function App() {
   const chromeHiddenRef = useRef(false);
   const lastScrollYRef = useRef(0);
   useEffect(() => { if (searchOpen) searchInputRef.current?.focus(); }, [searchOpen]);
+  /* Direction-accumulation hysteresis for the scroll hide: the old
+     4 px threshold flipped on every tiny scroll jitter (momentum,
+     bounce, touch noise), so the menu popped up again and again
+     while scrolling. Now a direction must be sustained — 12 px down
+     to hide, 48 px up to show — and the accumulator resets when the
+     direction flips, so small wobbles never toggle anything. */
+  const scrollDirRef = useRef<"up" | "down" | null>(null);
+  const scrollAccumRef = useRef(0);
   useEffect(() => {
     const setHidden = (v: boolean) => { if (chromeHiddenRef.current !== v) { chromeHiddenRef.current = v; setChromeHidden(v); } };
     const onScroll = () => {
@@ -1580,9 +1688,17 @@ export function App() {
          also blocked on suggOpen, but suggestions stay open after the
          auto-navigation to the results page, so the chrome never hid.) */
       if (drawer || document.activeElement === searchInputRef.current) { setHidden(false); return; }
-      if (y <= 0) { setHidden(false); return; }
-      if (y > last + 4 && y > 120) setHidden(true);
-      else if (y < last - 4) setHidden(false);
+      if (y <= 0) { setHidden(false); scrollDirRef.current = null; scrollAccumRef.current = 0; return; }
+      const dy = y - last;
+      if (dy === 0) return;
+      const dir = dy > 0 ? "down" : "up";
+      if (scrollDirRef.current !== dir) { scrollDirRef.current = dir; scrollAccumRef.current = 0; }
+      scrollAccumRef.current += Math.abs(dy);
+      if (dir === "down") {
+        if (scrollAccumRef.current > 12 && y > 120) setHidden(true);
+      } else if (scrollAccumRef.current > 48) {
+        setHidden(false);
+      }
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -2319,21 +2435,37 @@ export function App() {
     return ["All", ...(withVideos.length ? withVideos : CATEGORIES.slice(0, 11).map((c) => c.name))];
   }, [CATEGORIES]);
   const topRated = useMemo(() => [...VIDEOS].sort((a, b) => b.rating - a.rating), [VIDEOS]);
-  const upNext = current ? VIDEOS.filter((v) => v.id !== current.id && (v.category === current.category || v.creator === current.creator)).concat(VIDEOS.filter((v) => v.id !== current.id)).filter((v, i, a) => a.indexOf(v) === i).slice(0, 6) : [];
-  const suggested = current ? [...VIDEOS].filter((v) => v.id !== current.id && !upNext.some((u) => u.id === v.id)).sort((a, b) => b.rating - a.rating).slice(0, 5) : [];
-  const moreLikeThis = current ? VIDEOS.filter((v) => v.id !== current.id && v.category === current.category).slice(0, 8) : [];
+  /* Related rows below a video, diversified: the old code sliced the
+     first N same-category videos in catalog order (and the same
+     global top-rated list on every page), so a viewer saw the same
+     videos again and again. Each row now rotates by a hash of the
+     current video (different videos show different picks), caps a
+     channel at 2 (one studio never floods a row), and never repeats
+     a video another row on the same page already showed. */
+  const hashStr = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return Math.abs(h); };
+  const rotateList = <T,>(arr: T[], n: number) => arr.length === 0 ? arr : [...arr.slice(n % arr.length), ...arr.slice(0, n % arr.length)];
+  const capPerChannel = (list: Video[], maxPer = 2) => { const seen = new Map<string, number>(); return list.filter((v) => { const c = (v.channel || "").toLowerCase(); const n = (seen.get(c) ?? 0) + 1; seen.set(c, n); return n <= maxPer; }); };
+  const diversify = (list: Video[], n: number, seed: number, exclude: Set<string> = new Set()) => capPerChannel(rotateList(list.filter((v) => !exclude.has(v.id)), seed)).slice(0, n);
+  const relSeed = current ? hashStr(current.id) : 0;
+  const upNext = current ? (() => {
+    const pool = VIDEOS.filter((v) => v.id !== current.id && (v.category === current.category || (current.creator != null && v.creator === current.creator) || current.models.includes(v.creator ?? "")));
+    const picked = diversify(pool, 4, relSeed);
+    const trending = [...VIDEOS].filter((v) => v.id !== current.id).sort((a, b) => b.views - a.views);
+    return [...picked, ...diversify(trending, 6 - picked.length, relSeed + 7, new Set(picked.map((v) => v.id)))];
+  })() : [];
+  const moreLikeThis = current ? diversify(VIDEOS.filter((v) => v.id !== current.id && v.category === current.category), 8, relSeed + 3, new Set(upNext.map((v) => v.id))) : [];
   /* Videos matched by shared tags and title words — the section
      below "More like this". Each shared tag scores 2, each shared
      significant title word scores 1; ties break by views. Videos
-     already in "More like this" are left out so the section adds
-     fresh picks instead of repeating the row above. */
+     already in "Up next" or "More like this" are left out so the
+     section adds fresh picks instead of repeating the rows above. */
   const tagTitleMatches = current ? (() => {
     const stop = new Set(["the", "and", "with", "for", "from", "your", "you", "this", "that", "video", "videos", "free", "watch", "online", "best", "full", "part", "vol", "hd"]);
     const words = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !stop.has(w));
     const curTags = new Set(current.tags.map((t) => t.toLowerCase()));
     const curWords = new Set(words(current.title));
-    const seen = new Set(moreLikeThis.map((v) => v.id));
-    return VIDEOS
+    const seen = new Set([...upNext, ...moreLikeThis].map((v) => v.id));
+    const scored = VIDEOS
       .filter((v) => v.id !== current.id && !seen.has(v.id))
       .map((v) => {
         const sharedTags = v.tags.filter((t) => curTags.has(t.toLowerCase())).length;
@@ -2341,9 +2473,20 @@ export function App() {
         return { v, score: sharedTags * 2 + sharedWords };
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score || b.v.views - a.v.views)
-      .slice(0, 6)
-      .map((x) => x.v);
+      .sort((a, b) => b.score - a.score || b.v.views - a.v.views);
+    return diversify(scored.map((x) => x.v), 6, relSeed + 5, new Set());
+  })() : [];
+  const suggested = current ? (() => {
+    const exclude = new Set([...upNext, ...moreLikeThis, ...tagTitleMatches].map((v) => v.id));
+    const byRating = [...VIDEOS].filter((v) => v.id !== current.id && !exclude.has(v.id)).sort((a, b) => b.rating - a.rating);
+    return diversify(byRating, 5, relSeed + 11);
+  })() : [];
+  /* "Because you watch" on the video page, diversified the same way
+     (and excluding everything the rows above already showed). */
+  const becauseVideoList = current ? (() => {
+    const exclude = new Set([...upNext, ...moreLikeThis, ...tagTitleMatches, ...suggested].map((v) => v.id));
+    const pool = VIDEOS.filter((v) => v.id !== current.id && (v.tags.includes(becauseTag) || v.category === current.category));
+    return diversify(pool, 4, relSeed + 13, exclude);
   })() : [];
   /* Each category's cover: the most-viewed video in that category
      (first one with a thumbnail), so the Categories tab shows the
@@ -3193,7 +3336,7 @@ export function App() {
                 <button type="button" onClick={() => openListing({ kind: "tag", name: becauseTag })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
               <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
-                {VIDEOS.filter((v) => v.id !== current.id && (v.tags.includes(becauseTag) || v.category === current.category)).slice(0, 4).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
+                {becauseVideoList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
               <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "tag", name: becauseTag })} />
             </section>
