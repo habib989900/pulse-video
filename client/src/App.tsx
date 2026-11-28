@@ -2481,13 +2481,6 @@ export function App() {
     const byRating = [...VIDEOS].filter((v) => v.id !== current.id && !exclude.has(v.id)).sort((a, b) => b.rating - a.rating);
     return diversify(byRating, 5, relSeed + 11);
   })() : [];
-  /* "Because you watch" on the video page, diversified the same way
-     (and excluding everything the rows above already showed). */
-  const becauseVideoList = current ? (() => {
-    const exclude = new Set([...upNext, ...moreLikeThis, ...tagTitleMatches, ...suggested].map((v) => v.id));
-    const pool = VIDEOS.filter((v) => v.id !== current.id && (v.tags.includes(becauseTag) || v.category === current.category));
-    return diversify(pool, 4, relSeed + 13, exclude);
-  })() : [];
   /* Each category's cover: the most-viewed video in that category
      (first one with a thumbnail), so the Categories tab shows the
      popular video's thumbnail instead of a text row. */
@@ -2519,6 +2512,16 @@ export function App() {
     return [...inCat, ...rest].slice(2, 10);
   }, [becauseCat, VIDEOS]);
   const becauseTag = current?.tags[0] ?? becauseCat;
+  /* "Because you watch" on the video page, diversified the same way
+     (and excluding everything the rows above already showed). It
+     lives here — after becauseTag — because it reads becauseTag; the
+     first version sat above it and crashed every video page (the
+     const was still in its temporal dead zone when the IIFE ran). */
+  const becauseVideoList = current ? (() => {
+    const exclude = new Set([...upNext, ...moreLikeThis, ...tagTitleMatches, ...suggested].map((v) => v.id));
+    const pool = VIDEOS.filter((v) => v.id !== current.id && (v.tags.includes(becauseTag) || v.category === current.category));
+    return diversify(pool, 4, relSeed + 13, exclude);
+  })() : [];
 
   /* Smart search: live suggestions under the header box while typing —
      matching videos (most viewed first), models, and tags. */
