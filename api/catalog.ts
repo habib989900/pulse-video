@@ -26,7 +26,7 @@ import { parseAdminState, toSlimAdminState } from "../lib/catalog.js";
 
 export const config = { maxDuration: 10 };
 
-const CACHE_CONTROL = "public, max-age=60, s-maxage=300, stale-while-revalidate=86400";
+const CACHE_CONTROL = "public, max-age=300, s-maxage=300, stale-while-revalidate=86400";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") {

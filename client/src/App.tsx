@@ -2532,13 +2532,13 @@ export function App() {
   }, [query]);
 
   const newest = useMemo(() => [...VIDEOS].sort((a, b) => a.days - b.days), [VIDEOS]);
-  const trending = useMemo(() => [...VIDEOS].sort((a, b) => b.views - a.views).slice(0, 10), [VIDEOS]);
+  const trending = useMemo(() => [...VIDEOS].sort((a, b) => b.views - a.views).slice(0, 5), [VIDEOS]);
   const latestHome = useMemo(() => {
     /* A chip matches the same rule as a category listing page (the
        video's category, or one of its tags), so a chip never lands on
        an empty section while its listing page has videos. */
     const base = chip === "All" ? newest : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase()));
-    return showAll ? base : base.slice(0, 24);
+    return showAll ? base : base.slice(0, 5);
   }, [newest, chip, showAll]);
   /* Home category chips: the categories that actually have videos,
      busiest first — the built-in list's first entries are dead ends
@@ -2678,7 +2678,7 @@ export function App() {
       for (const m of v.models ?? []) s += creatorW.get(m) ?? 0;
       s += Math.log10(v.views + 10) * 0.5 + v.rating / 100;
       return { v, s };
-    }).sort((a, b) => b.s - a.s).slice(0, 8).map(({ v }) => v);
+    }).sort((a, b) => b.s - a.s).slice(0, 5).map(({ v }) => v);
   }, [VIDEOS, likes, saves, history, follows]);
 
   const listingVideos = (l: Listing): Video[] => {
@@ -3694,7 +3694,7 @@ export function App() {
               <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
                 {latestHome.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} badge={v.days <= 6 ? "NEW" : undefined} />)}
               </div>
-              {!showAll && (chip === "All" ? newest.length : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase())).length) > 24 && (
+              {!showAll && (chip === "All" ? newest.length : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase())).length) > 5 && (
                 <div className="mt-7 text-center">
                   <button type="button" onClick={() => setShowAll(true)} className="rounded-full bg-white px-10 py-3.5 font-bold text-black">{btnLabel("showMore", "Show more")}</button>
                 </div>
