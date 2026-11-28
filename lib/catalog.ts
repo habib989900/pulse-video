@@ -754,7 +754,7 @@ export function buildSitemapXml(base: string, d: SitemapData): string {
     url("/channels", today, "weekly", "0.7"),
     url("/tags", today, "weekly", "0.7"),
   ];
-  for (const v of d.videos) out.push(url(`/video/${v.id}`, v.hasDate ? isoDateFromDays(v.days) : null, "weekly", "0.9", videoSitemapBlock(base, v)));
+  for (const v of d.videos) out.push(url(`/video/${v.id}`, v.hasDate ? isoDateFromDays(v.days) : null, "weekly", "0.9", videoSitemapBlock(v)));
   for (const c of d.categories) out.push(url(`/categories/${slugify(c.name)}`, today, "weekly", "0.7"));
   for (const c of d.creators) out.push(url(`/models/${slugify(c.name)}`, today, "weekly", "0.7"));
   for (const c of d.channels) out.push(url(`/channels/${slugify(c.name)}`, today, "weekly", "0.6"));
@@ -771,11 +771,14 @@ export function buildSitemapXml(base: string, d: SitemapData): string {
    client-rendered — the served sitemap is the crawler-visible part of
    the VideoObject system. Only videos with a real image thumbnail
    get one: a .mp4 "thumbnail" is a movie, not an image, and
-   thumbnail_loc must be an absolute image URL. player_loc is the
-   page where the video plays — never a signed/expiring storage file
-   URL. family_friendly is "no": the site declares an adult rating
-   in its meta. */
-export function videoSitemapBlock(base: string, v: Video): string | null {
+   thumbnail_loc must be an absolute image URL. player_loc is
+   OMITTED on purpose: Google rejects a player_loc identical to the
+   page <loc>, and this site has no separate player-only URL (the
+   video page IS the player). freepornvideos.xxx omits both
+   player_loc and content_loc the same way. A signed/expiring
+   storage file URL must never be used as content_loc. family_friendly
+   is "no": the site declares an adult rating in its meta. */
+export function videoSitemapBlock(v: Video): string | null {
   const thumb = v.thumbnailUrl;
   if (!thumb || isVideoFileUrl(thumb) || !/^https?:\/\//i.test(thumb)) return null;
   const title = v.title.replace(/\s+/g, " ").trim().slice(0, 100);
@@ -784,7 +787,6 @@ export function videoSitemapBlock(base: string, v: Video): string | null {
     `    <video:thumbnail_loc>${xmlEsc(thumb)}</video:thumbnail_loc>`,
     `    <video:title>${xmlEsc(title)}</video:title>`,
     `    <video:description>${xmlEsc(desc)}</video:description>`,
-    `    <video:player_loc>${xmlEsc(publicUrl(base, `/video/${v.id}`))}</video:player_loc>`,
   ];
   if (v.durationSec > 0) lines.push(`    <video:duration>${Math.floor(v.durationSec)}</video:duration>`);
   if (v.hasDate) lines.push(`    <video:publication_date>${isoDateFromDays(v.days)}</video:publication_date>`);
