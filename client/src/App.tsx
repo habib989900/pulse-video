@@ -534,6 +534,23 @@ function PlayerSpinner({ label = "Loading video" }: { label?: string }) {
   );
 }
 
+/* Three-dot loading indicator (owner's request, 2026-11-29): shown
+   while the player is automatically retrying — one stream failed, so
+   it switches to the next, re-resolves and tries again on its own.
+   It replaces the manual "Try our player" button: no tap needed. */
+function ThreeDotLoader({ label = "Trying another stream…" }: { label?: string }) {
+  return (
+    <span className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2" role="status" aria-label={label}>
+      <span className="flex items-center gap-1.5">
+        <span className="h-2.5 w-2.5 animate-bounce rounded-full bg-white" />
+        <span className="h-2.5 w-2.5 animate-bounce rounded-full bg-white" style={{ animationDelay: "0.15s" }} />
+        <span className="h-2.5 w-2.5 animate-bounce rounded-full bg-white" style={{ animationDelay: "0.3s" }} />
+      </span>
+      <span className="text-xs font-bold text-white/80">{label}</span>
+    </span>
+  );
+}
+
 /* A banner ad slot, driven by the admin Ads config. Renders nothing
    while the slot is off or has no content: an image (linked when the
    admin set a click URL) or raw ad-network HTML pasted by the admin,
@@ -889,6 +906,18 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
   const [pinned, setPinned] = useState<{ url: string; directUrl: string | null; viaProxy: boolean; label: string; hls: boolean; nonce: number } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [retries, setRetries] = useState(0);
+  /* Automatic retry (owner's request, 2026-11-29): when every stream
+     has failed and the one re-resolve is spent, the player does NOT
+     drop to the embed with a manual button any more — it restarts the
+     whole chain by itself (fresh resolve, all streams again) up to
+     AUTO_RETRY_MAX_CYCLES times, showing the three-dot loader while
+     it tries. Only after those cycles does the source's embed player
+     appear, so a video that truly cannot play natively still plays. */
+  const AUTO_RETRY_MAX_CYCLES = 2;
+  const AUTO_RETRY_DELAY_MS = 2000;
+  const autoCyclesRef = useRef(0);
+  const autoRetryTimer = useRef<number | undefined>(undefined);
+  const [autoRetrying, setAutoRetrying] = useState(false);
   /* Skippable pre-roll ad (admin Ads config): shown once per video,
      covering the player box, before the viewer can start playback.
      While it shows, the video underneath stays paused and the iframe
@@ -973,6 +1002,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
   useEffect(() => {
     setLoaded(false); setFileFailed(false); setSelLabel(null);
     setPinned(null); setRetryNonce(0); setRetries(0); resumeRef.current = null;
+    autoCyclesRef.current = 0; setAutoRetrying(false); window.clearTimeout(autoRetryTimer.current);
     hlsNetRetries.current = 0;
     triedLabelsRef.current = new Set();
     freshAdoptRef.current = { armed: false, dataAt: 0 };
@@ -984,6 +1014,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setStarted(false); setWaiting(true); setQMenuOpen(false);
     setSpeed(1); setSpeedMenuOpen(false); setPipActive(false); setTheater(false);
     setBuffered([]); setSeekHover(null);
+    return () => window.clearTimeout(autoRetryTimer.current);
   }, [v.id]);
   useEffect(() => {
     const el = videoRef.current;
@@ -1055,13 +1086,14 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
      adopted only once the new data has actually landed — see
      freshAdoptRef). */
   useEffect(() => {
-    if (!isGatedIframe || fileFailed) return;
+    if (!isGatedIframe || fileFailed || autoRetrying) return;
     /* A re-resolve that itself failed leaves no fresh data to adopt:
+       start an automatic retry cycle (bounded — see giveUpOrRetry);
        the embed player is the last resort, not an endless wait. */
     if (fileQ.isError) {
       if (freshAdoptRef.current.armed) {
         freshAdoptRef.current = { armed: false, dataAt: 0 };
-        setFileFailed(true);
+        giveUpOrRetry();
         return;
       }
       if (!fileQ.data) {
@@ -1070,14 +1102,14 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
            the player sat on the poster/spinner with no way forward
            (the "sometimes plays, sometimes doesn't" the owner
            reported). Spend the one re-resolve; a second failure
-           goes to the embed player. */
+           starts an automatic retry cycle (see giveUpOrRetry). */
         if (retries < 1) {
           freshAdoptRef.current = { armed: true, dataAt: fileQ.dataUpdatedAt ?? 0 };
           setRetries(1);
           setRetryNonce((n) => n + 1);
           void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
         } else {
-          setFileFailed(true);
+          giveUpOrRetry();
         }
         return;
       }
@@ -1100,15 +1132,15 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
       /* The resolve came back with no playable file (a transient
          server-side failure): the native player has not had a real
          chance yet, so spend the one re-resolve before the embed.
-         A second empty answer means the source really has nothing
-         — then the embed player is the last resort. */
+         A second empty answer starts an automatic retry cycle; only
+         after those cycles does the embed player appear. */
       if (retries < 1) {
         freshAdoptRef.current = { armed: true, dataAt: fileQ.dataUpdatedAt ?? 0 };
         setRetries(1);
         setRetryNonce((n) => n + 1);
         void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
       } else {
-        setFileFailed(true);
+        giveUpOrRetry();
       }
       return;
     }
@@ -1129,14 +1161,17 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
       setPinned({ url: proxied, directUrl: chosen.url, viaProxy: proxied !== chosen.url, label: chosen.label, hls: chosen.hls, nonce: retryNonce });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileQ.data, fileQ.isError, selLabel, retryNonce, fileFailed, isGatedIframe, attemptOrder, retries]);
+  }, [fileQ.data, fileQ.isError, selLabel, retryNonce, fileFailed, isGatedIframe, attemptOrder, retries, autoRetrying]);
   if (!emb) return null;
   /* A video-file "thumbnail" (XNXX preview.mp4) is not a usable poster
      or <img> — browsers reject it as a poster and error it as an image.
      The native player's own first frame covers that case instead. */
   const posterUrl = v.thumbnailUrl && !isVideoFileUrl(v.thumbnailUrl) ? v.thumbnailUrl : undefined;
   const nativeSrc = emb.kind === "file" ? emb.src : !fileFailed && pinned ? pinned.url : null;
-  const resolving = isGatedIframe && !nativeSrc && !fileFailed && fileQ.isPending && fileQ.fetchStatus !== "idle";
+  /* Also true while an automatic retry cycle is waiting or its fresh
+     resolve is in flight — otherwise the player would flash the
+     source's iframe between cycles instead of the three-dot loader. */
+  const resolving = isGatedIframe && !nativeSrc && !fileFailed && (autoRetrying || fileQ.isPending || fileQ.isFetching || freshAdoptRef.current.armed);
   /* Every stream the source offers for this video, lowest first.
      The gear menu and the pills under the player list exactly these
      — a resolution the source does not publish never appears. */
@@ -1172,7 +1207,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
       setSelLabel(next.label);
       return;
     }
-    if (retries >= 1) { setFileFailed(true); return; }
+    if (retries >= 1) { giveUpOrRetry(); return; }
     /* The signed storage URL most likely expired — re-resolve once and
        resume where the viewer was instead of dumping them into the
        iframe (or worse, restarting the video from the beginning). The
@@ -1203,7 +1238,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
         setRetryNonce((n) => n + 1);
         void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
       } else {
-        setFileFailed(true);
+        giveUpOrRetry();
       }
     }, 20000);
     return () => window.clearTimeout(t);
@@ -1227,6 +1262,31 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     freshAdoptRef.current = { armed: true, dataAt: fileQ.dataUpdatedAt ?? 0 };
     setRetryNonce((n) => n + 1);
     void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
+  };
+  /* Automatic retry (owner's request, 2026-11-29): instead of giving
+     up to the embed player with a manual "Try our player" button, the
+     player restarts the whole chain by itself — fresh resolve, all
+     streams again — up to AUTO_RETRY_MAX_CYCLES times. The three-dot
+     loader shows while it tries (the pin is cleared at once so the
+     resolving branch renders instead of the failed frame). Only after
+     those cycles does the source's embed player appear, so a video
+     that truly cannot play natively still plays instead of spinning
+     forever. */
+  const giveUpOrRetry = () => {
+    const el = videoRef.current;
+    if (el) resumeRef.current = { t: el.currentTime || 0, playing: !el.paused };
+    if (autoCyclesRef.current < AUTO_RETRY_MAX_CYCLES) {
+      autoCyclesRef.current += 1;
+      setPinned(null);
+      setAutoRetrying(true);
+      autoRetryTimer.current = window.setTimeout(() => {
+        setAutoRetrying(false);
+        retryNative();
+      }, AUTO_RETRY_DELAY_MS);
+    } else {
+      setAutoRetrying(false);
+      setFileFailed(true);
+    }
   };
   /* Attach hls.js whenever the pinned stream is a playlist and the
      browser cannot play HLS itself. A fatal network error retries
@@ -1441,7 +1501,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
       <div ref={boxRef} onMouseMove={(e) => { hide.poke(); lastPointer.current = { x: e.clientX, y: e.clientY }; updateSeekHover(e.clientX, e.clientY); }} onTouchStart={hide.poke} className={`pv-darkzone pv-fs relative overflow-hidden bg-black ${expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full" : theater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={expanded ? (rotated ? { width: "100dvh", height: "100dvw", left: "50%", top: "50%", transform: "translate(-50%, -50%) rotate(90deg)" } : undefined) : theater ? { aspectRatio: "16/9", width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9" }}>
         {nativeSrc ? (
           <>
-            <video key={`${nativeSrc}:${pinned?.nonce ?? 0}`} ref={videoRef} referrerPolicy="no-referrer" src={useHlsJs ? undefined : nativeSrc} playsInline preload="auto" poster={posterUrl} onClick={(e) => tap.handleTap(e.clientX, e.currentTarget.getBoundingClientRect())} onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => { setPlaying(false); setWaiting(false); }} onEnded={() => { setPlaying(false); setWaiting(false); }} onWaiting={() => setWaiting(true)} onPlaying={() => { setPlaying(true); setWaiting(false); }} onCanPlay={() => { const el = videoRef.current; if (el && !el.paused) setWaiting(false); }} onProgress={updateBuffered} onTimeUpdate={() => { const el = videoRef.current; if (el) setCurTime(el.currentTime || 0); updateBuffered(); }} onDurationChange={() => { const el = videoRef.current; if (el && Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration); }} onError={onVideoError} onLoadedMetadata={onLoadedMetadata} className="absolute inset-0 h-full w-full" aria-label={v.title} />
+            <video key={`${nativeSrc}:${pinned?.nonce ?? 0}`} ref={videoRef} referrerPolicy="no-referrer" src={useHlsJs ? undefined : nativeSrc} playsInline preload="auto" poster={posterUrl} onClick={(e) => tap.handleTap(e.clientX, e.currentTarget.getBoundingClientRect())} onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => { setPlaying(false); setWaiting(false); }} onEnded={() => { setPlaying(false); setWaiting(false); }} onWaiting={() => setWaiting(true)} onPlaying={() => { setPlaying(true); setWaiting(false); autoCyclesRef.current = 0; }} onCanPlay={() => { const el = videoRef.current; if (el && !el.paused) setWaiting(false); }} onProgress={updateBuffered} onTimeUpdate={() => { const el = videoRef.current; if (el) setCurTime(el.currentTime || 0); updateBuffered(); }} onDurationChange={() => { const el = videoRef.current; if (el && Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration); }} onError={onVideoError} onLoadedMetadata={onLoadedMetadata} className="absolute inset-0 h-full w-full" aria-label={v.title} />
             {showSpinner && <PlayerSpinner />}
             <SeekFlash flash={tap.flash} />
             {!playing && (
@@ -1532,7 +1592,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
         ) : resolving ? (
           <>
             {posterUrl && <img src={posterUrl} alt="" referrerPolicy="no-referrer" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-50" />}
-            <PlayerSpinner />
+            <ThreeDotLoader />
           </>
         ) : showPreroll ? null : (
           <>
@@ -1550,7 +1610,6 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
                 controls stay inside the iframe). The bar itself lets
                 clicks through to the iframe; only the button takes them. */}
             <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-end gap-1 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 text-white">
-              <button type="button" onClick={retryNative} disabled={fileQ.isFetching} className="pointer-events-auto rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold text-white transition active:scale-95 disabled:opacity-60">{fileQ.isFetching ? "Retrying…" : "Try our player"}</button>
               <button type="button" aria-label={isFs ? "Exit fullscreen" : "Fullscreen"} aria-pressed={isFs} onClick={toggleFullscreen} className="pointer-events-auto p-1.5 transition active:scale-90"><Icon n={isFs ? "compress" : "expand"} size={20} /></button>
             </div>
           </>

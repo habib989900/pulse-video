@@ -29,6 +29,19 @@ export interface ViewerState {
   dislikes: string[];
 }
 
+/* AbortSignal.timeout() needs Chrome 103+ / Safari 16+ — the old
+   Android System WebView on some phones (the same old engine that
+   predates CSS @layer) does not have it, so every api.call() threw
+   "AbortSignal.timeout is not a function" there and likes, saves
+   and dislikes could never be sent. Fall back to a manual
+   AbortController, which has existed since Chrome 66. */
+function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+  const c = new AbortController();
+  window.setTimeout(() => c.abort(), ms);
+  return c.signal;
+}
+
 async function call<T>(action: string, args: Record<string, unknown>): Promise<T> {
   let res: Response;
   try {
@@ -38,10 +51,12 @@ async function call<T>(action: string, args: Record<string, unknown>): Promise<T
       body: JSON.stringify({ action, args }),
       /* The serverless function caps at ~10s of work; a hung request
          must fail loudly instead of spinning forever. */
-      signal: AbortSignal.timeout(15000),
+      signal: timeoutSignal(15000),
     });
   } catch (e) {
-    if (e instanceof DOMException && e.name === "TimeoutError") {
+    /* The manual-controller fallback aborts with AbortError rather
+       than TimeoutError — both mean the request timed out. */
+    if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
       throw new Error("Request timed out — please try again");
     }
     throw e;
