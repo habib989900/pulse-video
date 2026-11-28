@@ -751,8 +751,26 @@ export const slugify = (s: string) => {
    everything and points at the sitemap. */
 
 /* The site root (directory form) for an origin+pathname base: strips
-   a trailing file segment such as index.html and ends with "/". */
-const siteRoot = (base: string) => base.replace(/[^/?#]+\.[a-z0-9]+$/i, "").replace(/\/?$/, "/");
+   a trailing file segment such as index.html and ends with "/".
+   BUG (found 2026-11-29, QA sweep): the old regex
+   /[^/?#]+\.[a-z0-9]+$/i treated a BARE origin as a file segment —
+   the host itself looks like "name.tld" — so publicUrl("https://host",
+   "/video/<id>") returned the host-less "https://video/<id>".
+   The client SEO effect passes window.location.origin (no trailing
+   slash), so every live canonical/og:url/JSON-LD url was malformed
+   after JS ran (the server-injected raw HTML was correct, because the
+   server always passes origin + "/"). Parse the URL instead and only
+   strip a file segment from the PATH, never from the host. */
+const siteRoot = (base: string) => {
+  try {
+    const u = new URL(base);
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (parts.length > 0 && /\.[a-z0-9]+$/i.test(parts[parts.length - 1]!)) parts.pop();
+    return `${u.origin}/${parts.join("/")}${parts.length ? "/" : ""}`;
+  } catch {
+    return base.replace(/\/?$/, "/");
+  }
+};
 
 /* Canonical public URL of a route ("/video/<id>", "/categories/<slug>",
    "/" for home): a fragment-free path URL under the site root. */

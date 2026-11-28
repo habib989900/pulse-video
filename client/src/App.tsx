@@ -2863,7 +2863,7 @@ export function App() {
        the JSON-LD thumbnail list rather than pointing them at a movie. */
     /* No video image: fall back to the branded share image, so the
        static og:image in index.html survives this effect's rewrite. */
-    const ogImage = current?.thumbnailUrl && !isVideoFileUrl(current.thumbnailUrl) ? current.thumbnailUrl : "/og-image.png";
+    const ogImage = current?.thumbnailUrl && !isVideoFileUrl(current.thumbnailUrl) ? current.thumbnailUrl : publicUrl(base, "/og-image.png");
     setMeta("name", "description", metaDesc);
     setMeta("name", "keywords", seo.metaKeywords);
     setMeta("name", "robots", noindex ? "noindex, nofollow" : "index, follow, max-image-preview:large");
