@@ -922,10 +922,13 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
      resolve rounds that can each take ~30s when the source is failing
      (the resolve query retries twice at a 9s deadline), so without a
      cap the three-dot loader can spin for minutes before the embed
-     appears (Preview test: >180s, no fallback). If no stream is
-     pinned within NATIVE_GIVEUP_MS of opening the video, show the
-     source's embed player — the video still plays. Cleared as soon
-     as a stream pins. */
+     appears (Preview test: >180s, no fallback). If the video is not
+     PLAYING within NATIVE_GIVEUP_MS of opening the page, show the
+     source's embed player — the video still plays. Cleared only when
+     the <video> element actually fires 'playing' (a pinned stream
+     can be dead — fpvcdn 403 "Wrong IP" — so pinning alone must not
+     clear it), on video change/unmount, and when the retry loop
+     itself gives up. */
   const NATIVE_GIVEUP_MS = 20000;
   const giveupTimer = useRef<number | undefined>(undefined);
   /* Skippable pre-roll ad (admin Ads config): shown once per video,
@@ -1177,7 +1180,6 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
          proxiedStreamUrl); directUrl is kept so a proxy failure can
          fall back to the direct file at the same position. */
       const proxied = proxiedStreamUrl(chosen.url);
-      window.clearTimeout(giveupTimer.current);
       setPinned({ url: proxied, directUrl: chosen.url, viaProxy: proxied !== chosen.url, label: chosen.label, hls: chosen.hls, nonce: retryNonce });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1522,7 +1524,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
       <div ref={boxRef} onMouseMove={(e) => { hide.poke(); lastPointer.current = { x: e.clientX, y: e.clientY }; updateSeekHover(e.clientX, e.clientY); }} onTouchStart={hide.poke} className={`pv-darkzone pv-fs relative overflow-hidden bg-black ${expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full" : theater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={expanded ? (rotated ? { width: "100dvh", height: "100dvw", left: "50%", top: "50%", transform: "translate(-50%, -50%) rotate(90deg)" } : undefined) : theater ? { aspectRatio: "16/9", width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9" }}>
         {nativeSrc ? (
           <>
-            <video key={`${nativeSrc}:${pinned?.nonce ?? 0}`} ref={videoRef} referrerPolicy="no-referrer" src={useHlsJs ? undefined : nativeSrc} playsInline preload="auto" poster={posterUrl} onClick={(e) => tap.handleTap(e.clientX, e.currentTarget.getBoundingClientRect())} onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => { setPlaying(false); setWaiting(false); }} onEnded={() => { setPlaying(false); setWaiting(false); }} onWaiting={() => setWaiting(true)} onPlaying={() => { setPlaying(true); setWaiting(false); autoCyclesRef.current = 0; }} onCanPlay={() => { const el = videoRef.current; if (el && !el.paused) setWaiting(false); }} onProgress={updateBuffered} onTimeUpdate={() => { const el = videoRef.current; if (el) setCurTime(el.currentTime || 0); updateBuffered(); }} onDurationChange={() => { const el = videoRef.current; if (el && Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration); }} onError={onVideoError} onLoadedMetadata={onLoadedMetadata} className="absolute inset-0 h-full w-full" aria-label={v.title} />
+            <video key={`${nativeSrc}:${pinned?.nonce ?? 0}`} ref={videoRef} referrerPolicy="no-referrer" src={useHlsJs ? undefined : nativeSrc} playsInline preload="auto" poster={posterUrl} onClick={(e) => tap.handleTap(e.clientX, e.currentTarget.getBoundingClientRect())} onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => { setPlaying(false); setWaiting(false); }} onEnded={() => { setPlaying(false); setWaiting(false); }} onWaiting={() => setWaiting(true)} onPlaying={() => { setPlaying(true); setWaiting(false); autoCyclesRef.current = 0; window.clearTimeout(giveupTimer.current); }} onCanPlay={() => { const el = videoRef.current; if (el && !el.paused) setWaiting(false); }} onProgress={updateBuffered} onTimeUpdate={() => { const el = videoRef.current; if (el) setCurTime(el.currentTime || 0); updateBuffered(); }} onDurationChange={() => { const el = videoRef.current; if (el && Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration); }} onError={onVideoError} onLoadedMetadata={onLoadedMetadata} className="absolute inset-0 h-full w-full" aria-label={v.title} />
             {showSpinner && <PlayerSpinner />}
             <SeekFlash flash={tap.flash} />
             {!playing && (
