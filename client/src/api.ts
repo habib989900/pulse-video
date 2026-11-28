@@ -83,6 +83,32 @@ export const api = {
     }
     return call("getAdminState", { slim: true });
   },
+  /* CDN-cached catalog (scalability, 2026-11-29): GET /api/catalog
+     returns the same slim `{ payload }` the public site renders,
+     but as a GET the edge CDN caches it (s-maxage=300,
+     stale-while-revalidate), so 50k–100k concurrent readers are
+     served from the edge instead of invoking a function each. The
+     old POST path (getAdminStateSlim) is the fallback on any
+     failure, so a catalog-endpoint outage never breaks the site. */
+  getCatalog: async (): Promise<{ payload: string | null }> => {
+    const w = window as unknown as { __pvBootCatalog?: Promise<{ payload: string | null }> };
+    if (w.__pvBootCatalog) {
+      const boot = w.__pvBootCatalog;
+      delete w.__pvBootCatalog;
+      try {
+        return await boot;
+      } catch {
+        /* fall through to a normal fetch below */
+      }
+    }
+    try {
+      const res = await fetch("/api/catalog", { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`catalog ${res.status}`);
+      return (await res.json()) as { payload: string | null };
+    } catch {
+      return call("getAdminState", { slim: true });
+    }
+  },
   toggleInteraction: (args: { kind: InteractionKind; itemKey: string }): Promise<{ active: boolean }> =>
     call("toggleInteraction", args),
   recordHistory: (args: { itemKey: string }): Promise<{ ok: true }> => call("recordHistory", args),

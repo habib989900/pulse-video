@@ -39,10 +39,12 @@
     <!-- Boot-prefetch the public catalog (slim admin state) while the
          JS bundle is still downloading: the home page cannot render
          its first card until this arrives, and waiting for React to
-         mount first added ~0.5s to LCP. The RPC client (api.ts)
-         consumes this promise for its first getAdminStateSlim call
+         mount first added ~0.5s to LCP. This is a GET to the
+         CDN-cached /api/catalog (scalability, 2026-11-29), not the
+         old POST — the edge serves it from cache. The RPC client
+         (api.ts) consumes this promise for its first getCatalog call
          and falls back to a normal request if it fails. -->
-    <script>try { window.__pvBootAdmin = fetch("/api/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "getAdminState", args: { slim: true } }) }).then(function (r) { if (!r.ok) throw new Error("boot admin " + r.status); return r.json(); }); window.__pvBootAdmin.catch(function () {}); } catch (e) { /* prefetch unavailable; the app fetches normally */ }</script>
+    <script>try { window.__pvBootCatalog = fetch("/api/catalog", { headers: { Accept: "application/json" } }).then(function (r) { if (!r.ok) throw new Error("boot catalog " + r.status); return r.json(); }); window.__pvBootCatalog.catch(function () {}); } catch (e) { /* prefetch unavailable; the app fetches normally */ }</script>
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Pulse Video" />
     <meta name="twitter:description" content="Watch free videos in HD — trending, latest and top rated videos, models and channels, updated daily." />

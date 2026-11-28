@@ -1838,7 +1838,7 @@ export function App() {
      catalog. These local names shadow the module-level catalog constants
      everywhere inside the component, so every list, count and page renders
      the effective (admin-aware) data. */
-  const adminQ = useQuery({ queryKey: ["admin"], queryFn: () => api.getAdminStateSlim(), staleTime: 10 * 60_000, refetchOnWindowFocus: false });
+  const adminQ = useQuery({ queryKey: ["admin"], queryFn: () => api.getCatalog(), staleTime: 10 * 60_000, refetchOnWindowFocus: false });
   /* The admin panel (and the video-page description) need the FULL payload:
      slim drops descriptions, so saving from slim state would persist them
      as null. The full query loads lazily, only when the panel is open or
