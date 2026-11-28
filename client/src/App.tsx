@@ -538,7 +538,7 @@ function PlayerSpinner({ label = "Loading video" }: { label?: string }) {
    while the player is automatically retrying — one stream failed, so
    it switches to the next, re-resolves and tries again on its own.
    It replaces the manual "Try our player" button: no tap needed. */
-function ThreeDotLoader({ label = "Trying another stream…" }: { label?: string }) {
+function ThreeDotLoader({ label = "Wait loading.." }: { label?: string }) {
   return (
     <span className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2" role="status" aria-label={label}>
       <span className="flex items-center gap-1.5">
@@ -918,6 +918,16 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
   const autoCyclesRef = useRef(0);
   const autoRetryTimer = useRef<number | undefined>(undefined);
   const [autoRetrying, setAutoRetrying] = useState(false);
+  /* Wall-clock give-up (2026-11-29): the auto-retry cycles ride on
+     resolve rounds that can each take ~30s when the source is failing
+     (the resolve query retries twice at a 9s deadline), so without a
+     cap the three-dot loader can spin for minutes before the embed
+     appears (Preview test: >180s, no fallback). If no stream is
+     pinned within NATIVE_GIVEUP_MS of opening the video, show the
+     source's embed player — the video still plays. Cleared as soon
+     as a stream pins. */
+  const NATIVE_GIVEUP_MS = 20000;
+  const giveupTimer = useRef<number | undefined>(undefined);
   /* Skippable pre-roll ad (admin Ads config): shown once per video,
      covering the player box, before the viewer can start playback.
      While it shows, the video underneath stays paused and the iframe
@@ -1003,6 +1013,15 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setLoaded(false); setFileFailed(false); setSelLabel(null);
     setPinned(null); setRetryNonce(0); setRetries(0); resumeRef.current = null;
     autoCyclesRef.current = 0; setAutoRetrying(false); window.clearTimeout(autoRetryTimer.current);
+    window.clearTimeout(giveupTimer.current);
+    if (isGatedIframe) {
+      giveupTimer.current = window.setTimeout(() => {
+        /* Still no native stream after NATIVE_GIVEUP_MS — stop
+           retrying and show the source's embed player. */
+        setAutoRetrying(false);
+        setFileFailed(true);
+      }, NATIVE_GIVEUP_MS);
+    }
     hlsNetRetries.current = 0;
     triedLabelsRef.current = new Set();
     freshAdoptRef.current = { armed: false, dataAt: 0 };
@@ -1014,7 +1033,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setStarted(false); setWaiting(true); setQMenuOpen(false);
     setSpeed(1); setSpeedMenuOpen(false); setPipActive(false); setTheater(false);
     setBuffered([]); setSeekHover(null);
-    return () => window.clearTimeout(autoRetryTimer.current);
+    return () => { window.clearTimeout(autoRetryTimer.current); window.clearTimeout(giveupTimer.current); };
   }, [v.id]);
   useEffect(() => {
     const el = videoRef.current;
@@ -1158,6 +1177,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
          proxiedStreamUrl); directUrl is kept so a proxy failure can
          fall back to the direct file at the same position. */
       const proxied = proxiedStreamUrl(chosen.url);
+      window.clearTimeout(giveupTimer.current);
       setPinned({ url: proxied, directUrl: chosen.url, viaProxy: proxied !== chosen.url, label: chosen.label, hls: chosen.hls, nonce: retryNonce });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1284,6 +1304,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
         retryNative();
       }, AUTO_RETRY_DELAY_MS);
     } else {
+      window.clearTimeout(giveupTimer.current);
       setAutoRetrying(false);
       setFileFailed(true);
     }
