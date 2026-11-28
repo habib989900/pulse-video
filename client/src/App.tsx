@@ -833,9 +833,15 @@ function shortcutTargetBlocked(e: KeyboardEvent): boolean {
    masters, variants and segments all flow through it too. Only hosts
    the proxy itself allows are wrapped (mirror of its allowlist);
    anything else plays direct, and a proxied stream that errors falls
-   back to its direct URL once (see onVideoError). */
+   back to its direct URL once (see onVideoError).
+   2026-11-29: fpvcdn.com REMOVED from the proxy — the proxy hangs
+   (120 s+ timeout) on mid-file Range requests, so seeking 5-10 min
+   froze the native player for 60-90 s and then fell back to the
+   embed player at 00:00; the same range direct from fpvcdn answers
+   206 in ~3 s. .xxx streams now play direct (the no-referrer meta
+   already makes fpvcdn work with no Referer). */
 const VIDEO_PROXY = "https://pulse-video-proxy.sakibhabib890.workers.dev/";
-const PROXY_HOSTS = /\.freepornvideo\.sex$|\.fpvcdn\.com$|\.ypncdn\.com$|\.xnxx-cdn\.com$|\.xnxx\.com$/i;
+const PROXY_HOSTS = /\.freepornvideo\.sex$|\.ypncdn\.com$|\.xnxx-cdn\.com$|\.xnxx\.com$/i;
 function proxiedStreamUrl(raw: string): string {
   try {
     const u = new URL(raw);
