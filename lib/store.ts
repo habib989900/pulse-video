@@ -1,4 +1,4 @@
-// Data layer for the Vercel port of PULSE VIDEO.
+// Data layer for the Vercel port of DESI PORN.
 //
 // The Muse version stored two tables in Drizzle + SQLite (app.db):
 //   - interactions: likes / saves / follows / watch-history rows
@@ -38,6 +38,74 @@ export interface InteractionRow {
 
 const INTERACTIONS_PATH = "data/interactions.json";
 const ADMIN_STATE_PATH = "data/admin-state.json";
+/* DMCA / content-removal reports (item 7, 2026-11-29): a visitor's
+   takedown report is stored here so the owner can review it in the
+   admin panel (Reports section). No email is sent — the form always
+   works, even before the owner sets a contact email. */
+const REPORTS_PATH = "data/reports.json";
+
+export interface ReportRow {
+  id: number;
+  createdAt: number;
+  name: string;
+  email: string;
+  url: string;
+  work: string;
+}
+
+export async function listReports(): Promise<ReportRow[]> {
+  const rows = await readJson<ReportRow[]>(REPORTS_PATH, "reports.json", []);
+  return [...rows].sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+}
+
+export async function addReport(r: Omit<ReportRow, "id" | "createdAt">): Promise<ReportRow> {
+  const rows = await readJson<ReportRow[]>(REPORTS_PATH, "reports.json", []);
+  const id = rows.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+  const row: ReportRow = { ...r, id, createdAt: Date.now() };
+  await writeJson(REPORTS_PATH, "reports.json", [row, ...rows].slice(0, 200));
+  return row;
+}
+
+export async function deleteReport(id: number): Promise<void> {
+  const rows = await readJson<ReportRow[]>(REPORTS_PATH, "reports.json", []);
+  await writeJson(REPORTS_PATH, "reports.json", rows.filter((r) => r.id !== id));
+}
+
+/* Video comments (item 14, 2026-11-29): real comments visitors write
+   on a video page, stored per video so every visitor sees the same
+   thread. Capped at 500 per video; the admin panel can delete one. */
+const COMMENTS_PATH = "data/comments.json";
+
+export interface CommentRow {
+  id: number;
+  createdAt: number;
+  videoId: string;
+  name: string;
+  text: string;
+}
+
+export async function listComments(videoId: string): Promise<CommentRow[]> {
+  const rows = await readJson<CommentRow[]>(COMMENTS_PATH, "comments.json", []);
+  return rows.filter((r) => r.videoId === videoId).sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+}
+
+export async function addComment(c: Omit<CommentRow, "id" | "createdAt">): Promise<CommentRow> {
+  const rows = await readJson<CommentRow[]>(COMMENTS_PATH, "comments.json", []);
+  const id = rows.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+  const row: CommentRow = { ...c, id, createdAt: Date.now() };
+  const next = [row, ...rows];
+  // Cap at 500 comments per video: keep the newest 500 of this video,
+  // every other video's comments untouched.
+  const perVideo = next.filter((r) => r.videoId === c.videoId).slice(0, 500);
+  const others = next.filter((r) => r.videoId !== c.videoId);
+  await writeJson(COMMENTS_PATH, "comments.json", [...perVideo, ...others]);
+  return row;
+}
+
+export async function deleteComment(id: number): Promise<void> {
+  const rows = await readJson<CommentRow[]>(COMMENTS_PATH, "comments.json", []);
+  await writeJson(COMMENTS_PATH, "comments.json", rows.filter((r) => r.id !== id));
+}
 /* Prebuilt sitemap cache (speed round, item 3): one document holding
    the built sitemap XML per site origin, so /sitemap.xml serves a
    stored string instead of re-reading the 233 KB admin payload and

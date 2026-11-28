@@ -4,7 +4,7 @@ import { api, type ViewerState } from "./api";
 import { cardThumbUrl, fullThumbUrl, previewUrlFor } from "./thumb";
 import {
   buildEffective, buildRobotsTxt, buildSitemapXml, fmtDur, fmtViews, isVideoFileUrl,
-  isoDateFromDays, isoDuration, parseAdminState, publicUrl, resolveEmbed, slugify,
+  isoDateFromDays, isoDuration, parseAdminState, publicUrl, resolveEmbed, slugify, timeAgo,
 } from "../../lib/catalog";
 import type { AdCreative, AdminState, Video } from "../../lib/catalog";
 
@@ -224,13 +224,38 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Vid
      over it once loaded; a video with no photo, or one whose photo
      fails, keeps the white placeholder with the logo. */
   const [imgState, setImgState] = useState<"loading" | "ok" | "err">("loading");
+  /* Double-image / ghosting (item 16): React reuses a Thumb for a
+     different video when the list re-renders, and the old thumbnail
+     kept showing at full opacity while the new one loaded — the reset
+     ran in an effect (after paint), so the stale image was visible.
+     The load state now resets DURING render when the video changes
+     (before paint), so the old image is hidden at once and the white
+     logo placeholder shows instead. */
+  const [lastThumbKey, setLastThumbKey] = useState(`${v.id}|${v.thumbnailUrl ?? ""}`);
+  const thumbKey = `${v.id}|${v.thumbnailUrl ?? ""}`;
+  if (lastThumbKey !== thumbKey) {
+    setLastThumbKey(thumbKey);
+    setImgState("loading");
+  }
+  /* White-placeholder flash (item 16): a cached image is already
+     complete when it mounts, so it is marked loaded at once instead of
+     flashing the white placeholder while the fade runs. */
+  const mediaRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = mediaRef.current;
+    if (!el) return;
+    if (el instanceof HTMLImageElement) {
+      if (el.complete && el.naturalWidth > 0) setImgState("ok");
+    } else if (el.readyState >= 2) {
+      setImgState("ok");
+    }
+  }, [v.id, v.thumbnailUrl]);
   /* .xxx-style hover preview: for freepornvideos.xxx videos the source
      publishes a short preview clip; hovering the card plays it muted
      over the thumbnail. Other hosts have no preview clip. A touch
      long-press (VideoCard) forces the same clip via forcePreview. */
   const [hovered, setHovered] = useState(false);
   const preview = previewUrlFor(v);
-  useEffect(() => { setImgState("loading"); }, [v.id, v.thumbnailUrl]);
   return (
     <div className={`relative shrink-0 overflow-hidden rounded-xl [container-type:inline-size] ${wide ? "w-[84vw] max-w-[460px] sm:w-[430px]" : "w-full"}`} style={{ aspectRatio: "16/9", background: "#ffffff" }} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       {imgState !== "ok" && (
@@ -246,16 +271,15 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Vid
         /* The "thumbnail" is itself a video file (e.g. an XNXX
            preview.mp4): play it as a muted looping preview — an <img>
            would error and leave the placeholder up forever. */
-        <video referrerPolicy="no-referrer" src={v.thumbnailUrl} width={640} height={360} muted loop autoPlay playsInline preload="metadata" onLoadedData={() => setImgState("ok")} onError={() => setImgState("err")} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
+        <video key={v.thumbnailUrl} ref={(el) => { mediaRef.current = el; }} referrerPolicy="no-referrer" src={v.thumbnailUrl} width={640} height={360} muted loop autoPlay playsInline preload="metadata" onLoadedData={() => setImgState("ok")} onError={() => setImgState("err")} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
       ) : (
-        <img src={cardThumbUrl(v.thumbnailUrl) ?? v.thumbnailUrl} alt={v.title} width={392} height={294} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined} onLoad={() => setImgState("ok")} onError={(e) => { const full = fullThumbUrl((e.currentTarget as HTMLImageElement).src); if (full && (e.currentTarget as HTMLImageElement).src !== full) { (e.currentTarget as HTMLImageElement).src = full; return; } setImgState("err"); }} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} />
+        <img key={v.thumbnailUrl} ref={(el) => { mediaRef.current = el; }} src={cardThumbUrl(v.thumbnailUrl) ?? v.thumbnailUrl} alt={v.title} width={392} height={294} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined} onLoad={() => setImgState("ok")} onError={(e) => { const full = fullThumbUrl((e.currentTarget as HTMLImageElement).src); if (full && (e.currentTarget as HTMLImageElement).src !== full) { (e.currentTarget as HTMLImageElement).src = full; return; } setImgState("err"); }} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} />
       ))}
       {(hovered || forcePreview) && preview && imgState === "ok" && (
         <video referrerPolicy="no-referrer" src={preview} muted loop autoPlay playsInline preload="auto" onCanPlay={(e) => { e.currentTarget.style.opacity = "1"; }} style={{ opacity: 0, transition: "opacity .3s" }} className="absolute inset-0 h-full w-full object-cover" aria-hidden="true" />
       )}
       {rank != null && <span className="font-display absolute left-2 top-1 text-[42px] font-black leading-none text-[var(--accent)] drop-shadow-[0_2px_6px_rgba(0,0,0,.6)]">{rank}</span>}
       {badge && <span className={`absolute left-2 rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-black tracking-wide text-white shadow ${rank != null ? "top-[54px]" : "top-2"}`}>{badge}</span>}
-      {v.hd && <span className="absolute bottom-2 left-2 rounded-md bg-[#ffd600] px-2.5 py-0.5 text-[12px] font-black tracking-wide text-black shadow-md ring-1 ring-black/10">4K</span>}
       {v.duration && <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-xs font-bold text-white shadow ring-1 ring-white/20">{v.duration}</span>}
     </div>
   );
@@ -266,7 +290,11 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Vid
    starts playback instead of waiting on the server round-trip. */
 const prefetchedResolveIds = new Set<string>();
 function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, onToggleLike, onOpenListing }: { v: Video; onOpen: (v: Video) => void; wide?: boolean; rank?: number; badge?: string; hideMeta?: boolean; priority?: boolean; liked?: boolean; onToggleLike?: () => void; onOpenListing?: (l: Listing) => void }) {
-  const cardBadge = badge ?? (v.featured ? "FEATURED" : v.badgeNew ? "NEW" : undefined);
+  /* NEW is derived from the video's real age (<= 6 days), never from the
+     stored badgeNew flag — that flag is set at import and never expires,
+     so an old video kept showing NEW. The home Latest list already used
+     days <= 6; every card now uses the same rule. */
+  const cardBadge = badge ?? (v.featured ? "FEATURED" : v.days <= 6 ? "NEW" : undefined);
   /* Warm the server-side resolve for this video once the card has
      been on screen for a beat (a fast scroll-past never prefetches,
      so the server only does work for videos the viewer actually
@@ -575,6 +603,43 @@ function AdSlot({ ad, label }: { ad: AdCreative | undefined; label: string }) {
 /* Share popup like the reference site's "Share with socials": five
    social links plus a copyable link to the video page. The shared URL
    is the canonical /video/<id> page, which carries server meta. */
+/* Feed filter tabs (For you / Recommended / … / Longest). Horizontally
+   scrollable on narrow screens. The right-edge fade cue only shows
+   while there is more to scroll — it used to fade the last tab
+   ("Longest") even when scrolled all the way right, so it always
+   looked cut off. A trailing spacer keeps the last tab clear of the
+   edge, and the active tab scrolls itself fully into view. */
+function FeedTabs({ active, onSelect, chromeHidden, extraClass }: { active: (t: (typeof FEED_TABS)[number]) => boolean; onSelect: (t: (typeof FEED_TABS)[number]) => void; chromeHidden: boolean; extraClass?: string }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const update = useCallback(() => {
+    const el = rowRef.current;
+    if (el) setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+  useEffect(() => {
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [update]);
+  const activeTab = FEED_TABS.find((t) => active(t));
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el || !activeTab) return;
+    el.querySelector<HTMLButtonElement>(`[data-feed-tab="${activeTab}"]`)?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+  }, [activeTab]);
+  return (
+    <div ref={rowRef} onScroll={update} className={`no-scrollbar -mx-4 flex gap-6 overflow-x-auto px-4 transition-all duration-300 ${canScrollRight ? "[mask-image:linear-gradient(to_right,black_88%,transparent)]" : ""} ${chromeHidden ? "max-h-0 opacity-0" : "max-h-12 opacity-100"} ${extraClass ?? ""}`} role="tablist" aria-label="Feed filters">
+      {FEED_TABS.map((t) => (
+        <button key={t} data-feed-tab={t} role="tab" aria-selected={active(t)} type="button" onClick={() => onSelect(t)} className={`relative flex min-h-11 shrink-0 items-start pt-1.5 pb-2 text-sm font-semibold transition active:scale-95 ${active(t) ? "text-white" : "text-[var(--dim)]"}`}>
+          {t}
+          {active(t) && <span className="absolute inset-x-0 -bottom-px h-[3px] rounded bg-[var(--accent)]" />}
+        </button>
+      ))}
+      <span aria-hidden="true" className="w-1 shrink-0" />
+    </div>
+  );
+}
+
 function ShareModal({ url, title, onClose }: { url: string; title: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const u = encodeURIComponent(url);
@@ -608,6 +673,58 @@ function ShareModal({ url, title, onClose }: { url: string; title: string; onClo
         </div>
       </div>
     </div>
+  );
+}
+
+/* DMCA takedown report form (item 7, 2026-11-29). The notice is
+   stored on the server (Reports in the admin panel) — no email is
+   sent, so the form works even before the owner sets a contact
+   email. The video URL is pre-filled when the visitor came from a
+   video's Report button. */
+function ReportForm({ initialUrl }: { initialUrl: string }) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [url, setUrl] = useState(initialUrl);
+  const [work, setWork] = useState("");
+  const [perjury, setPerjury] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [formError, setFormError] = useState("");
+  const submit = useMutation({
+    mutationFn: async () => {
+      if (!name.trim() || !email.trim() || !url.trim() || !work.trim()) throw new Error("Please fill in every field.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new Error("Please enter a valid email address.");
+      if (!perjury) throw new Error("Please confirm the statement under penalty of perjury.");
+      return api.submitReport({ name: name.trim(), email: email.trim(), url: url.trim(), work: work.trim(), perjury: true });
+    },
+    onSuccess: () => { setSent(true); setFormError(""); },
+    onError: (e) => setFormError(e instanceof Error ? e.message : "Could not send the report — try again."),
+  });
+  if (sent) {
+    return (
+      <div className="mt-6 max-w-2xl rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-white/10">
+        <p className="font-display text-lg font-black text-white">Report received</p>
+        <p className="mt-2 text-sm leading-relaxed text-zinc-200">Thank you. Your takedown notice has been filed and will be reviewed. Infringing content is removed promptly once a notice is confirmed.</p>
+      </div>
+    );
+  }
+  const inputCls = "w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none";
+  return (
+    <form className="mt-6 max-w-2xl rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-white/10" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
+      <h2 className="font-display text-lg font-black text-white">File a takedown report</h2>
+      <p className="mt-1 text-sm text-[var(--dim)]">Fill in every field. The notice is filed with the site owner for review.</p>
+      <div className="mt-4 space-y-3">
+        <input aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" className={inputCls} />
+        <input aria-label="Your email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Your email address" className={inputCls} />
+        <input aria-label="URL of the video or page" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="URL of the video or page on this site" className={inputCls} />
+        <textarea aria-label="The original work that was copied" value={work} onChange={(e) => setWork(e.target.value)} placeholder="The original work that was copied, and where it can be found" rows={3} className={inputCls} />
+        <label className="flex items-start gap-2.5 text-sm leading-relaxed text-zinc-200">
+          <input type="checkbox" checked={perjury} onChange={(e) => setPerjury(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]" />
+          <span>I state, under penalty of perjury, that I am the copyright owner (or authorised to act for the owner) and that the use described above is not authorised by the owner, its agent, or the law.</span>
+        </label>
+      </div>
+      {formError && <p role="alert" className="mt-3 rounded-xl bg-red-500/15 px-4 py-2.5 text-sm font-semibold text-red-300">{formError}</p>}
+      <button type="submit" disabled={submit.isPending} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50">{submit.isPending ? "Sending…" : "Send report"}</button>
+    </form>
   );
 }
 
@@ -1516,7 +1633,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
   }, [nativeSrc, qMenuOpen, speedMenuOpen]);
   return (
     <>
-      <div ref={boxRef} onMouseMove={(e) => { hide.poke(); lastPointer.current = { x: e.clientX, y: e.clientY }; updateSeekHover(e.clientX, e.clientY); }} onTouchStart={hide.poke} className={`pv-darkzone pv-fs relative overflow-hidden bg-black ${expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full" : theater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={expanded ? (rotated ? { width: "100dvh", height: "100dvw", margin: "auto", transform: "rotate(90deg)" } : undefined) : theater ? { aspectRatio: "16/9", width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9" }}>
+      <div ref={boxRef} onMouseMove={(e) => { hide.poke(); lastPointer.current = { x: e.clientX, y: e.clientY }; updateSeekHover(e.clientX, e.clientY); }} onTouchStart={hide.poke} className={`pv-darkzone pv-fs overflow-hidden bg-black ${expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full" : theater ? "relative mt-3 rounded-none" : "relative -mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={expanded ? (rotated ? { width: "100dvh", height: "100dvw", margin: "auto", transform: "rotate(90deg)" } : undefined) : theater ? { aspectRatio: "16/9", width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9" }}>
         {nativeSrc ? (
           <>
             <video key={`${nativeSrc}:${pinned?.nonce ?? 0}`} ref={videoRef} referrerPolicy="no-referrer" src={useHlsJs ? undefined : nativeSrc} playsInline preload="auto" poster={posterUrl} onClick={(e) => tap.handleTap(e.clientX, e.currentTarget.getBoundingClientRect())} onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => { setPlaying(false); setWaiting(false); }} onEnded={() => { setPlaying(false); setWaiting(false); }} onWaiting={() => setWaiting(true)} onPlaying={() => { setPlaying(true); setWaiting(false); autoCyclesRef.current = 0; window.clearTimeout(giveupTimer.current); }} onCanPlay={() => { const el = videoRef.current; if (el && !el.paused) setWaiting(false); }} onProgress={updateBuffered} onTimeUpdate={() => { const el = videoRef.current; if (el) setCurTime(el.currentTime || 0); updateBuffered(); }} onDurationChange={() => { const el = videoRef.current; if (el && Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration); }} onError={onVideoError} onLoadedMetadata={onLoadedMetadata} className="absolute inset-0 h-full w-full" aria-label={v.title} />
@@ -1651,10 +1768,10 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
 
 /* Logo rendered from the editable logo text: first word in accent pink,
    the heart mark, then the rest in white — identical to the built-in logo
-   while the text is the default "PULSE VIDEO". */
+   while the text is the default "DESI PORN". */
 function LogoText({ text, size = 19 }: { text: string; size?: number }) {
   const words = text.trim().split(/\s+/).filter(Boolean);
-  const first = words[0] ?? "PULSE";
+  const first = words[0] ?? "DESI";
   const rest = words.slice(1).join(" ");
   return (
     <span className="font-display flex items-center font-black tracking-tight" style={{ fontSize: size }}>
@@ -1666,9 +1783,15 @@ function LogoText({ text, size = 19 }: { text: string; size?: number }) {
 
 function Avatar({ name, g, size = 112, photo }: { name: string; g: [string, string]; size?: number; photo?: string | null }) {
   const initials = name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  const [photoFailed, setPhotoFailed] = useState(false);
+  /* A new photo URL resets the failure flag, so a tile never gets
+     stuck on initials after its photo is replaced. */
+  useEffect(() => { setPhotoFailed(false); }, [photo]);
   /* A real model photo replaces the gradient initials — square with
-     4 visible corners, like the rest of the site's model photos. */
-  if (photo) return <img src={photo} alt="" loading="lazy" className="shrink-0 rounded-[12px] object-cover ring-1 ring-white/15" style={{ width: `min(${size}px, 40vw)`, height: `min(${size}px, 40vw)` }} aria-hidden="true" />;
+     4 visible corners, like the rest of the site's model photos. A
+     photo that fails to load falls back to the initials tile, so a
+     broken photo URL never leaves a black empty tile. */
+  if (photo && !photoFailed) return <img src={photo} alt="" loading="lazy" onError={() => setPhotoFailed(true)} className="shrink-0 rounded-[12px] object-cover ring-1 ring-white/15" style={{ width: `min(${size}px, 40vw)`, height: `min(${size}px, 40vw)` }} aria-hidden="true" />;
   return (
     <span className="font-display flex items-center justify-center rounded-[12px] font-black text-white shrink-0 ring-1 ring-white/15" style={{ width: `min(${size}px, 40vw)`, height: `min(${size}px, 40vw)`, background: `linear-gradient(135deg, ${g[0]}, ${g[1]})`, fontSize: `min(${Math.round(size * 0.32)}px, 12.8vw)` }} aria-hidden="true">
       {initials}
@@ -1808,6 +1931,7 @@ export function App() {
   const [chip, setChip] = useState("All");
   const [letter, setLetter] = useState("Popular");
   const [modelPage, setModelPage] = useState(1);
+  const [channelPage, setChannelPage] = useState(1);
   const [channelQuery, setChannelQuery] = useState("");
   const [latestCount, setLatestCount] = useState(5);
   const [current, setCurrent] = useState<Video | null>(null);
@@ -1829,6 +1953,12 @@ export function App() {
   const [notice, setNotice] = useState("");
   const [autoplay, setAutoplay] = useState(true);
   const [cookieChoice, setCookieChoice] = useState<string | null>(() => { try { return window.localStorage.getItem("pv-cookie"); } catch { return null; } });
+  /* Age gate (item 22): an 18+ confirmation overlay on first entry.
+     Remembered in localStorage, like the theme and cookie choices, so
+     a returning visitor is not asked again. It is a client overlay
+     only — it never blocks the server-rendered meta crawlers read. */
+  const [ageOk, setAgeOk] = useState(() => { try { return window.localStorage.getItem("pv-age") === "ok"; } catch { return false; } });
+  const confirmAge = () => { try { window.localStorage.setItem("pv-age", "ok"); } catch { /* storage unavailable */ } setAgeOk(true); };
   /* Light/dark theme: dark is the default; the choice persists in
      localStorage and is re-applied to <html data-theme> on every change
      (an inline script in index.html applies it before first paint). */
@@ -1848,6 +1978,14 @@ export function App() {
   const [sortBy, setSortBy] = useState("Newest");
   const [hideWatched, setHideWatched] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  /* Filters drawer: Escape closes it, same as the close button and the
+     backdrop — before this, Escape did nothing while the drawer was open. */
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setFiltersOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [filtersOpen]);
   const [draftFilters, setDraftFilters] = useState<Filters>(NO_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<Filters>(NO_FILTERS);
   const [listPage, setListPage] = useState(1);
@@ -1862,7 +2000,11 @@ export function App() {
   const [routePending, setRoutePending] = useState(false);
   const [historyView, setHistoryView] = useState(false);
   const [adminView, setAdminView] = useState(false);
-  const [legalView, setLegalView] = useState<"terms" | "privacy" | "dmca" | "2257" | null>(null);
+  const [legalView, setLegalView] = useState<"terms" | "privacy" | "dmca" | "2257" | "about" | "contact" | null>(null);
+  /* URL pre-filled into the DMCA report form when the visitor came
+     from a video's Report button (empty when they came from the
+     footer / profile, so no stale video URL lingers). */
+  const [reportUrl, setReportUrl] = useState("");
   const [fileView, setFileView] = useState<"sitemap" | "robots" | null>(null);
   const [adminMountKey, setAdminMountKey] = useState(0);
   /* Admin session token: issued by the server (verifyAdminCode) when
@@ -2075,6 +2217,32 @@ export function App() {
     mutationFn: async () => await api.clearHistory(),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["state"] }),
   });
+  /* Real video comments (item 14): the thread for the open video,
+     newest first. The fake seeded comments are gone — every comment
+     shown here was written by a visitor and stored on the server. */
+  const commentsQ = useQuery({
+    queryKey: ["comments", current?.id ?? ""],
+    queryFn: () => api.listComments({ videoId: current!.id }),
+    enabled: !!current,
+    staleTime: 30_000,
+  });
+  const commentCount = commentsQ.data?.comments.length ?? 0;
+  const [commentName, setCommentName] = useState("");
+  const [commentText, setCommentText] = useState("");
+  const [commentError, setCommentError] = useState("");
+  const submitComment = useMutation({
+    mutationFn: async () => {
+      if (!current) throw new Error("No video open.");
+      if (!commentName.trim() || !commentText.trim()) throw new Error("Write your name and a comment first.");
+      return api.submitComment({ videoId: current.id, name: commentName.trim(), text: commentText.trim() });
+    },
+    onSuccess: () => {
+      setCommentText("");
+      setCommentError("");
+      qc.invalidateQueries({ queryKey: ["comments", current?.id ?? ""] });
+    },
+    onError: (e) => setCommentError(e instanceof Error ? e.message : "Could not post the comment — try again."),
+  });
   const saveAdmin = useMutation({
     mutationFn: async (st: AdminState) => await api.saveAdminState({ payload: JSON.stringify(st), token: adminTokenRef.current ?? "" }),
     onSuccess: (_d, st) => {
@@ -2253,7 +2421,7 @@ export function App() {
     scrollTopInstant();
   };
   const openHistory = () => { resetViews(); setHistoryView(true); setCurrent(null); setListing(null); setDrawer(false); nav("/history"); scrollTopInstant(); };
-  const openLegal = (v: "terms" | "privacy" | "dmca" | "2257") => { resetViews(); setLegalView(v); setCurrent(null); setListing(null); setTab("home"); setDrawer(false); nav(v === "terms" ? "/terms" : v === "privacy" ? "/privacy" : v === "dmca" ? "/dmca" : "/2257"); scrollTopInstant(); };
+  const openLegal = (v: "terms" | "privacy" | "dmca" | "2257" | "about" | "contact") => { resetViews(); setLegalView(v); setCurrent(null); setListing(null); setTab("home"); setDrawer(false); nav(v === "terms" ? "/terms" : v === "privacy" ? "/privacy" : v === "dmca" ? "/dmca" : v === "2257" ? "/2257" : v === "about" ? "/about" : "/contact"); scrollTopInstant(); };
 
   /* The admin panel's only door: typing the admin code into the site's
      search box. The code lives only on the server — the client sends
@@ -2293,6 +2461,11 @@ export function App() {
     /* The header search box must not keep an old query after leaving
        the search results (it stayed filled on every other page). */
     if (head !== "search") setSearchDraft("");
+    /* Search suggestions must never stick after a navigation: they stayed
+       open on the results page (and on every page after it) because
+       nothing closed them when the hash changed — only a suggestion tap
+       or Escape did. Typing reopens them via onChange/onFocus. */
+    setSuggOpen(false);
     const fromSlug = (s: string) => titleCase(s.replace(/-/g, " "));
     const clear = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); setCurrent(null); setListing(null); setTab("home"); };
     /* A lookup that misses may only mean the admin catalog has not
@@ -2325,7 +2498,7 @@ export function App() {
     /* Premium/membership is gone (owner's rule: everything plays
        free) — the old route is a plain 404 like any unknown page. */
     if (head === "membership") { clear(); setNotFound(true); setCurrent(null); setListing(null); return; }
-    if (head === "terms" || head === "privacy" || head === "dmca" || head === "2257") { clear(); setLegalView(head); return; }
+    if (head === "terms" || head === "privacy" || head === "dmca" || head === "2257" || head === "about" || head === "contact") { clear(); setLegalView(head); return; }
     if (head === "history") { clear(); setHistoryView(true); setCurrent(null); setListing(null); return; }
     if (head === "categories" && !slug) { clear(); setTab("categories"); setListing(null); setCurrent(null); return; }
     if (head === "categories" && slug) { clear(); const c = effRef.current.categories.find((x) => slugify(x.name) === slug); if (c) { setListing({ kind: "category", name: c.name }); setCurrent(null); setTab("home"); } else miss(); return; }
@@ -2549,7 +2722,7 @@ export function App() {
     const withVideos = [...CATEGORIES].filter((c) => Number(c.count) > 0).sort((a, b) => Number(b.count) - Number(a.count)).slice(0, 11).map((c) => c.name);
     return ["All", ...(withVideos.length ? withVideos : CATEGORIES.slice(0, 11).map((c) => c.name))];
   }, [CATEGORIES]);
-  const topRated = useMemo(() => [...VIDEOS].sort((a, b) => b.rating - a.rating), [VIDEOS]);
+  const topRated = useMemo(() => [...VIDEOS].sort((a, b) => b.rating - a.rating || b.views - a.views), [VIDEOS]);
   /* Related rows below a video, diversified: the old code sliced the
      first N same-category videos in catalog order (and the same
      global top-rated list on every page), so a viewer saw the same
@@ -2593,7 +2766,7 @@ export function App() {
   })() : [];
   const suggested = current ? (() => {
     const exclude = new Set([...upNext, ...moreLikeThis, ...tagTitleMatches].map((v) => v.id));
-    const byRating = [...VIDEOS].filter((v) => v.id !== current.id && !exclude.has(v.id)).sort((a, b) => b.rating - a.rating);
+    const byRating = [...VIDEOS].filter((v) => v.id !== current.id && !exclude.has(v.id)).sort((a, b) => b.rating - a.rating || b.views - a.views);
     return diversify(byRating, 5, relSeed + 11);
   })() : [];
   /* Each category's cover: the most-viewed video in that category
@@ -2695,7 +2868,7 @@ export function App() {
     if (l.name === "Recommended") feed = recommendedList;
     else if (l.name === "Trending") feed = [...VIDEOS].sort((a, b) => b.views - a.views);
     else if (l.name === "New") feed = [...VIDEOS].sort((a, b) => a.days - b.days);
-    else if (l.name === "Top rated") feed = [...VIDEOS].sort((a, b) => b.rating - a.rating);
+    else if (l.name === "Top rated") feed = [...VIDEOS].sort((a, b) => b.rating - a.rating || b.views - a.views);
     else if (l.name === "Longest") feed = [...VIDEOS].sort((a, b) => b.durationSec - a.durationSec);
     else return VIDEOS;
     /* Period filter (feed listings only): days is 0 for today's videos. */
@@ -2770,10 +2943,10 @@ export function App() {
   }, [viewKey]);
 
   useEffect(() => {
-    const brand = texts.siteName || "Pulse Video";
+    const brand = texts.siteName || "DESI PORN";
     document.title =
       adminView ? `Admin Panel | ${brand}` :
-      legalView ? `${legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : "2257 Records"} — ${brand}` :
+      legalView ? `${legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : legalView === "about" ? "About" : legalView === "contact" ? "Contact" : "2257 Records"} — ${brand}` :
       routePending ? `Loading… — ${brand}` :
       notFound ? `Page not found — ${brand}` :
       historyView ? `History | ${brand}` :
@@ -2804,7 +2977,7 @@ export function App() {
      views (admin, auth, history, profile, search results, 404 and the
      generated SEO files) are noindexed and carry no canonical. */
   useEffect(() => {
-    const brand = texts.siteName || "Pulse Video";
+    const brand = texts.siteName || "DESI PORN";
     const setMeta = (attr: string, key: string, content: string | null) => {
       let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
       if (content == null || content === "") { if (el) el.remove(); return; }
@@ -2813,7 +2986,7 @@ export function App() {
     };
     const feedRoutes: Record<string, string> = { Trending: "/most-popular", "Top rated": "/top-rated", New: "/latest-updates", Longest: "/longest", Recommended: "/recommended" };
     const route =
-      legalView ? (legalView === "terms" ? "/terms" : legalView === "privacy" ? "/privacy" : legalView === "dmca" ? "/dmca" : "/2257") :
+      legalView ? (legalView === "terms" ? "/terms" : legalView === "privacy" ? "/privacy" : legalView === "dmca" ? "/dmca" : legalView === "about" ? "/about" : legalView === "contact" ? "/contact" : "/2257") :
       adminView ? "/panel" :
       historyView ? "/history" :
       fileView ? (fileView === "sitemap" ? "/sitemap.xml" : "/robots.txt") :
@@ -2835,7 +3008,7 @@ export function App() {
     let desc = seo.metaDescription;
     if (current) {
       desc = current.seoDescription || current.description ||
-        `${current.title} — watch in HD${current.hd ? " & 4K" : ""} on ${brand}. ${current.category} video${current.creator ? ` featuring ${current.creator}` : ""}${current.tags.length ? `. Tags: ${current.tags.slice(0, 6).join(", ")}` : ""}.`;
+        `${current.title} — watch in HD on ${brand}. ${current.category} video${current.creator ? ` featuring ${current.creator}` : ""}${current.tags.length ? `. Tags: ${current.tags.slice(0, 6).join(", ")}` : ""}.`;
     } else if (listing) {
       const n = listingVideos(listing).length;
       desc =
@@ -2954,7 +3127,13 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, listing, tab, notFound, routePending, historyView, adminView, fileView, legalView, seo, texts.siteName, eff]);
 
-  const navActive: Tab = current ? "home" : listing ? (listing.kind === "tag" ? "tags" : listing.kind === "search" ? "tags" : listing.kind === "creator" ? "creators" : listing.kind === "category" || listing.kind === "channel" ? "categories" : "home") : historyView ? "profile" : tab === "channels" ? "categories" : tab;
+  /* Bottom-nav highlight: only a tab that actually matches the open
+     page lights up. Search, legal pages (Terms/Privacy/DMCA/2257),
+     404s and the admin panel match no tab, so nothing highlights
+     there. Before this, Search lit up Tags and Privacy lit up Home,
+     because the fallback was the home tab. (Models is the Creators
+     tab, so it still lights up Creators — that one was correct.) */
+  const navActive: Tab | null = current ? "home" : listing ? (listing.kind === "tag" ? "tags" : listing.kind === "search" ? null : listing.kind === "creator" ? "creators" : listing.kind === "category" || listing.kind === "channel" ? "categories" : "home") : legalView || notFound || adminView ? null : historyView ? "profile" : tab === "channels" ? "categories" : tab;
 
   useEffect(() => {
     if (!current || !autoplay || progress < 100) return;
@@ -2978,6 +3157,14 @@ export function App() {
      an empty Models page. */
   const safeModelPage = Math.min(modelPage, totalModelPages);
   const modelSlice = modelsWithVideos.slice((safeModelPage - 1) * modelsPerPage, safeModelPage * modelsPerPage);
+  /* Channels pagination (item 15): the Channels tab used to render all
+     ~330 channels on one page. It now pages like Models — 12 per page —
+     over the search-filtered list, so a search always starts on page 1. */
+  const filteredChannels = channelsWithVideos.filter((ch) => !channelQuery.trim() || ch.name.toLowerCase().includes(channelQuery.trim().toLowerCase()));
+  const channelsPerPage = 12;
+  const totalChannelPages = Math.max(1, Math.ceil(filteredChannels.length / channelsPerPage));
+  const safeChannelPage = Math.min(channelPage, totalChannelPages);
+  const channelSlice = filteredChannels.slice((safeChannelPage - 1) * channelsPerPage, safeChannelPage * channelsPerPage);
 
   const fmtTime = (sec: number) => fmtDur(Math.floor(sec));
   const chooseCookie = (v: string) => { setCookieChoice(v); try { window.localStorage.setItem("pv-cookie", v); } catch { /* storage unavailable */ } };
@@ -3032,6 +3219,7 @@ export function App() {
           saveDisabled={saveAdmin.isPending || resetAdmin.isPending || staleBanner}
           saveError={saveError}
           onDismissSaveError={() => setSaveError("")}
+          adminToken={adminTokenRef.current ?? ""}
           staleBanner={staleBanner}
           onReloadPanel={reloadPanel}
           onKeepEdits={keepPanelEdits}
@@ -3050,8 +3238,8 @@ export function App() {
       <header className={`sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/95 pt-safe backdrop-blur transition-transform duration-300 ${chromeHidden ? "-translate-y-full" : ""} ${searchOpen ? "min-h-[150px]" : "min-h-[92px] md:min-h-[150px]"}`}>
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5">
           <button type="button" aria-label="Open menu" onClick={() => setDrawer(true)} className="p-1.5 text-white transition active:scale-90"><Icon n="menu" size={28} tone="accent" /></button>
-          <button type="button" aria-label="Pulse Video home" onClick={() => goTab("home")} className="flex shrink-0 items-center transition active:scale-[0.97]">
-            <LogoText text={texts.logoText ?? "PULSE VIDEO"} />
+          <button type="button" aria-label="DESI PORN home" onClick={() => goTab("home")} className="flex shrink-0 items-center transition active:scale-[0.97]">
+            <LogoText text={texts.logoText ?? "DESI PORN"} />
           </button>
           <nav className="ml-3 hidden items-center gap-4 text-sm font-semibold text-zinc-200 xl:flex" aria-label="Sections">
             <button type="button" onClick={() => openListing({ kind: "feed", name: "New" })} className="py-1 hover:text-white">Videos</button>
@@ -3123,7 +3311,7 @@ export function App() {
         </div>
       </header>
 
-      <main id="main" className="mx-auto max-w-6xl px-4 pb-32">
+      <main id="main" className="mx-auto max-w-6xl px-4 pb-32 md:pb-10">
 
         {/* ===== ROUTE LOADING (direct deep link, admin catalog still arriving) ===== */}
         {routePending && !notFound && (
@@ -3165,20 +3353,21 @@ export function App() {
 
         {/* ===== TERMS / PRIVACY (real pages from the admin Site Text) ===== */}
         {!notFound && legalView && (
-          <section className="pt-5" aria-label={legalView === "terms" ? "Terms of use" : legalView === "privacy" ? "Privacy policy" : legalView === "dmca" ? "DMCA takedown" : "2257 records"}>
-            <h1 className="font-display text-xl font-black text-white sm:text-2xl">{legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : "2257 Records"}</h1>
+          <section className="pt-5" aria-label={legalView === "terms" ? "Terms of use" : legalView === "privacy" ? "Privacy policy" : legalView === "dmca" ? "DMCA takedown" : legalView === "about" ? "About" : legalView === "contact" ? "Contact" : "2257 records"}>
+            <h1 className="font-display text-xl font-black text-white sm:text-2xl">{legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : legalView === "about" ? "About" : legalView === "contact" ? "Contact" : "2257 Records"}</h1>
             <div className="mt-4 max-w-2xl space-y-4">
               {(() => {
                 /* {contactEmail} in the page text is replaced with the
                    contact email from Admin → Site Text (or "the site
                    owner" until the owner sets one). */
-                const raw = (legalView === "terms" ? texts.termsText : legalView === "privacy" ? texts.privacyText : legalView === "dmca" ? texts.dmcaText : texts.recordText) || "This page has not been written yet.";
+                const raw = (legalView === "terms" ? texts.termsText : legalView === "privacy" ? texts.privacyText : legalView === "dmca" ? texts.dmcaText : legalView === "about" ? texts.aboutText : legalView === "contact" ? texts.contactText : texts.recordText) || "This page has not been written yet.";
                 const withEmail = raw.replaceAll("{contactEmail}", texts.contactEmail || "the site owner");
                 return withEmail.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p, i) => (
                   <p key={i} className="text-sm leading-relaxed text-zinc-200">{p}</p>
                 ));
               })()}
             </div>
+            {legalView === "dmca" && <ReportForm key={reportUrl} initialUrl={reportUrl} />}
           </section>
         )}
 
@@ -3218,7 +3407,7 @@ export function App() {
                 <div className="mt-3 text-right">
                   <button type="button" onClick={() => clearHist.mutate()} className="inline-flex items-center gap-1 py-1 text-sm text-[var(--dim)]"><Icon n="trash" size={15} tone="accent" /> Clear history</button>
                 </div>
-                <div className="mt-2 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+                <div className="mt-2 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                   {history.slice(0, 200).map((id) => { const v = byId(id); return v ? <VideoCard key={id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} /> : null; })}
                 </div>
               </>
@@ -3241,7 +3430,7 @@ export function App() {
             {current.embedUrl ? (
               <EmbedPlayer v={current} preroll={ads.preroll} pauseBanner={ads.pauseBanner} />
             ) : (
-            <div ref={playerRef} onMouseMove={(e) => { artHide.poke(); artLastPointer.current = { x: e.clientX, y: e.clientY }; updateArtSeekHover(e.clientX, e.clientY); }} onTouchStart={artHide.poke} className={`pv-darkzone pv-fs relative overflow-hidden ${artFs.expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full bg-black" : artTheater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={artFs.expanded ? (artFs.rotated ? { width: "100dvh", height: "100dvw", margin: "auto", transform: "rotate(90deg)", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` } : { background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }) : artTheater ? { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})`, width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }}>
+            <div ref={playerRef} onMouseMove={(e) => { artHide.poke(); artLastPointer.current = { x: e.clientX, y: e.clientY }; updateArtSeekHover(e.clientX, e.clientY); }} onTouchStart={artHide.poke} className={`pv-darkzone pv-fs overflow-hidden ${artFs.expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full bg-black" : artTheater ? "relative mt-3 rounded-none" : "relative -mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={artFs.expanded ? (artFs.rotated ? { width: "100dvh", height: "100dvw", margin: "auto", transform: "rotate(90deg)", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` } : { background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }) : artTheater ? { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})`, width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }}>
               <Motif v={current} big />
               {artPrerollShown && artPrerollAd && <PrerollAd ad={artPrerollAd} onDone={skipArtPreroll} />}
               <span className="absolute inset-0 bg-black/25" aria-hidden="true" />
@@ -3300,8 +3489,8 @@ export function App() {
               <button type="button" aria-label="Add to playlist" onClick={() => { if (!saves.includes(current.id)) toggle.mutate({ kind: "save", itemKey: current.id }); flash("Added to your Watch later playlist"); }} className="flex items-center gap-1.5 rounded-full bg-[var(--surface2)] px-3.5 py-2 transition active:scale-90"><Icon n="list" size={19} tone="accent" /><span className="text-sm font-semibold">Playlist</span></button>
               <button type="button" aria-label="Download video" aria-disabled={dlBusy} onClick={() => void downloadCurrent()} className="flex items-center gap-1.5 rounded-full bg-[var(--surface2)] px-3.5 py-2 transition active:scale-90 disabled:opacity-50"><Icon n="download" size={19} tone="accent" /><span className="text-sm font-semibold">{dlBusy ? "Getting link…" : "Download"}</span></button>
               <button type="button" aria-label="Share video" onClick={() => setShareOpen(true)} className="p-2 transition active:scale-90"><Icon n="share" size={20} tone="accent" /></button>
-              <button type="button" aria-label="Comments" onClick={() => setCommentsOpen(!commentsOpen)} className="flex items-center gap-1 p-2 transition active:scale-90"><Icon n="comment" size={20} tone="accent" /><span className="text-sm font-semibold">2</span></button>
-              <button type="button" aria-label="Report video" onClick={() => openLegal("dmca")} className="flex items-center gap-1.5 rounded-full bg-[var(--surface2)] px-3.5 py-2 transition active:scale-90"><Icon n="flag" size={19} tone="accent" /><span className="text-sm font-semibold">Report</span></button>
+              <button type="button" aria-label="Comments" onClick={() => setCommentsOpen(!commentsOpen)} className="flex items-center gap-1 p-2 transition active:scale-90"><Icon n="comment" size={20} tone="accent" /><span className="text-sm font-semibold">{commentCount}</span></button>
+              <button type="button" aria-label="Report video" onClick={() => { setReportUrl(`${window.location.origin}/video/${current.id}`); openLegal("dmca"); }} className="flex items-center gap-1.5 rounded-full bg-[var(--surface2)] px-3.5 py-2 transition active:scale-90"><Icon n="flag" size={19} tone="accent" /><span className="text-sm font-semibold">Report</span></button>
             </div>
             {shareOpen && current && <ShareModal url={`${window.location.origin}/video/${current.id}`} title={current.title} onClose={() => setShareOpen(false)} />}
 
@@ -3330,11 +3519,12 @@ export function App() {
               <button type="button" onClick={() => setDescOpen(!descOpen)} aria-expanded={descOpen} className="py-1 font-semibold text-[var(--accent)] underline decoration-[var(--accent)]/60 underline-offset-4 transition hover:decoration-[var(--accent)] active:scale-95">{descOpen ? "Hide description" : "Show description"}</button>
               {descOpen && (
                 <div className="mt-3">
-                  {(current.description?.trim() || !current.custom) && (
-                    <p className="text-sm leading-relaxed text-zinc-200">
-                      {current.description?.trim() ? current.description : `Filmed and edited by ${current.creator}, this ${current.category.toLowerCase()} video covers ${current.tags.join(", ")}. It has been watched ${fmtViews(current.views)} times and ${current.rating}% of viewers liked it. Watch in up to 4K, save it to Watch later, or explore more from ${current.creator}.`}
-                    </p>
-                  )}
+                  {/* Always render the paragraph: the slim catalog strips
+                      descriptions, so a custom video shows this generated text
+                      until the full state arrives — never an empty gap. */}
+                  <p className="text-sm leading-relaxed text-zinc-200">
+                    {current.description?.trim() || current.seoDescription?.trim() || `Filmed and edited by ${current.creator}, this ${current.category.toLowerCase()} video covers ${current.tags.join(", ")}. It has been watched ${fmtViews(current.views)} times and ${current.rating}% of viewers liked it. Watch in HD, save it to Watch later, or explore more from ${current.creator}.`}
+                  </p>
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-white">Categories:</span>
                     <button type="button" onClick={() => openListing({ kind: "category", name: current.category })} className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white transition active:scale-95">{current.category}</button>
@@ -3352,11 +3542,22 @@ export function App() {
             </div>
 
             <div className="mt-6 border-t border-[var(--border)] pt-4">
-              <h2 className="font-display text-xl font-extrabold text-white">Comments <span className="text-[var(--dim)]">2</span></h2>
+              <h2 className="font-display text-xl font-extrabold text-white">Comments <span className="text-[var(--dim)]">{commentCount}</span></h2>
+              {/* Write a comment — stored on the server, so every visitor
+                  sees the same thread. */}
+              <form className="mt-4 space-y-2.5" onSubmit={(e) => { e.preventDefault(); submitComment.mutate(); }}>
+                <input aria-label="Your name" value={commentName} onChange={(e) => setCommentName(e.target.value)} placeholder="Your name" maxLength={60} className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
+                <textarea aria-label="Write a comment" value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder="Write a comment…" rows={2} maxLength={1000} className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
+                {commentError && <p role="alert" className="rounded-xl bg-red-500/15 px-4 py-2.5 text-sm font-semibold text-red-300">{commentError}</p>}
+                <button type="submit" disabled={submitComment.isPending} className="rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50">{submitComment.isPending ? "Posting…" : "Post comment"}</button>
+              </form>
               {commentsOpen ? (
-                <div className="mt-3 space-y-4">
-                  <p className="text-sm text-zinc-200"><span className="font-bold text-white">travel.fan</span> <span className="text-[var(--dim)]">· 3 days ago</span><br />Great pacing — the middle section was my favourite part.</p>
-                  <p className="text-sm text-zinc-200"><span className="font-bold text-white">nightowl</span> <span className="text-[var(--dim)]">· 1 week ago</span><br />Watched this twice already. Instant save.</p>
+                <div className="mt-4 space-y-4">
+                  {commentsQ.isPending && <p className="text-sm text-[var(--dim)]">Loading comments…</p>}
+                  {commentsQ.data && commentsQ.data.comments.length === 0 && <p className="text-sm text-[var(--dim)]">No comments yet — be the first to write one.</p>}
+                  {commentsQ.data?.comments.map((c) => (
+                    <p key={c.id} className="text-sm text-zinc-200"><span className="font-bold text-white">{c.name}</span> <span className="text-[var(--dim)]">· {timeAgo(c.createdAt)}</span><br />{c.text}</p>
+                  ))}
                   <button type="button" onClick={() => setCommentsOpen(false)} className="py-1 font-semibold text-[var(--dim)]">Hide comments</button>
                 </div>
               ) : (
@@ -3392,7 +3593,7 @@ export function App() {
             {moreLikeThis.length > 0 && (
               <section aria-label="More like this" className="pt-8">
                 <h2 className="font-display text-lg font-black text-white sm:text-xl">More like this</h2>
-                <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+                <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                   {moreLikeThis.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
                 </div>
                 <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "category", name: current.category })} />
@@ -3405,7 +3606,7 @@ export function App() {
                   <h2 className="font-display text-lg font-black text-white sm:text-xl">Matched by tags &amp; title</h2>
                   <button type="button" onClick={() => openListing({ kind: "tag", name: current.tags[0] ?? current.category })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
                 </div>
-                <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+                <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                   {tagTitleMatches.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
                 </div>
                 <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "tag", name: current.tags[0] ?? current.category })} />
@@ -3417,7 +3618,7 @@ export function App() {
                 <h2 className="font-display text-lg font-black text-white sm:text-xl">{`${texts.secBecause} ${titleCase(becauseTag)}`}</h2>
                 <button type="button" onClick={() => openListing({ kind: "tag", name: becauseTag })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
-              <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+              <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {becauseVideoList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
               <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "tag", name: becauseTag })} />
@@ -3428,7 +3629,7 @@ export function App() {
                 <h2 className="font-display text-lg font-black text-white sm:text-xl">{texts.secTrending}</h2>
                 <button type="button" onClick={() => openListing({ kind: "feed", name: "Trending" })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
-              <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+              <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {trending.slice(0, 6).map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} rank={i + 1} />)}
               </div>
               <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "feed", name: "Trending" })} />
@@ -3452,7 +3653,7 @@ export function App() {
           let list = [...base];
           if (sortBy === "Most viewed" || sortBy === "Popular") list.sort((a, b) => b.views - a.views);
           else if (sortBy === "Trending") list.sort((a, b) => b.views / (b.days + 1) - a.views / (a.days + 1));
-          else if (sortBy === "Top rated") list.sort((a, b) => b.rating - a.rating);
+          else if (sortBy === "Top rated") list.sort((a, b) => b.rating - a.rating || b.views - a.views);
           else if (sortBy === "Longest") list.sort((a, b) => b.durationSec - a.durationSec);
           else if (sortBy === "Newest") list.sort((a, b) => a.days - b.days);
           const f = appliedFilters;
@@ -3487,17 +3688,7 @@ export function App() {
           }
           return (
             <section className="pt-5" aria-label={heading}>
-              <div className={`no-scrollbar -mx-4 flex gap-6 overflow-x-auto px-4 transition-all duration-300 [mask-image:linear-gradient(to_right,black_88%,transparent)] ${chromeHidden ? "max-h-0 opacity-0" : "max-h-12 opacity-100"}`} role="tablist" aria-label="Feed filters">
-                {FEED_TABS.map((t) => {
-                  const active = listing.kind === "feed" && listing.name === t;
-                  return (
-                    <button key={t} role="tab" aria-selected={active} type="button" onClick={() => { if (t === "For you") { goTab("home"); } else { setFeed(t); openListing({ kind: "feed", name: t }); } }} className={`relative flex min-h-11 shrink-0 items-start pt-1.5 pb-2 text-sm font-semibold transition active:scale-95 ${active ? "text-white" : "text-[var(--dim)]"}`}>
-                      {t}
-                      {active && <span className="absolute inset-x-0 -bottom-px h-[3px] rounded bg-[var(--accent)]" />}
-                    </button>
-                  );
-                })}
-              </div>
+              <FeedTabs active={(t) => listing.kind === "feed" && listing.name === t} onSelect={(t) => { if (t === "For you") { goTab("home"); } else { setFeed(t); openListing({ kind: "feed", name: t }); } }} chromeHidden={chromeHidden} />
               <nav aria-label="Breadcrumb" className="mt-4 flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--dim)]">
                 <button type="button" onClick={() => goTab("home")} className="py-0.5 hover:text-white">Home</button>
                 <span aria-hidden="true">/</span>
@@ -3579,7 +3770,7 @@ export function App() {
                     <>
                       <p className="font-semibold text-white">No videos here yet</p>
                       <p className="mt-1 text-sm text-[var(--dim)]">Here are the top rated videos instead:</p>
-                      <div className="mt-5 mx-auto flex w-full max-w-[760px] flex-col gap-6 text-left">{topRated.slice(0, 4).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}</div>
+                      <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3 text-left">{topRated.slice(0, 4).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}</div>
                     </>
                   ) : (
                     <>
@@ -3590,7 +3781,7 @@ export function App() {
                   )}
                 </div>
               ) : (
-                <div className="mt-5 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+                <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                   {paged.map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} priority={i === 0} />)}
                 </div>
               )}
@@ -3616,17 +3807,7 @@ export function App() {
         {!notFound && !historyView && !current && !listing && !fileView && !legalView && tab === "home" && (
           <>
             <h1 className="font-display pt-5 text-xl font-black leading-tight text-white sm:text-2xl">{texts.homeH1}</h1>
-            <div className={`no-scrollbar -mx-4 flex gap-6 overflow-x-auto px-4 pt-3 transition-all duration-300 [mask-image:linear-gradient(to_right,black_88%,transparent)] ${chromeHidden ? "max-h-0 opacity-0" : "max-h-12 opacity-100"}`} role="tablist" aria-label="Feed filters">
-              {FEED_TABS.map((t) => {
-                const active = t === "For you";
-                return (
-                  <button key={t} role="tab" aria-selected={active} type="button" onClick={() => { if (t === "For you") { goTab("home"); } else { setFeed(t); openListing({ kind: "feed", name: t }); } }} className={`relative flex min-h-11 shrink-0 items-start pt-1.5 pb-2 text-sm font-semibold transition active:scale-95 ${active ? "text-white" : "text-[var(--dim)]"}`}>
-                    {t}
-                    {active && <span className="absolute inset-x-0 -bottom-px h-[3px] rounded bg-[var(--accent)]" />}
-                  </button>
-                );
-              })}
-            </div>
+            <FeedTabs active={(t) => t === "For you"} onSelect={(t) => { if (t === "For you") { goTab("home"); } else { setFeed(t); openListing({ kind: "feed", name: t }); } }} chromeHidden={chromeHidden} extraClass="pt-3" />
             <div className="no-scrollbar -mx-4 flex gap-2.5 overflow-x-auto border-b border-[var(--border)] px-4 py-3">
               {chipNames.map((name) => (
                 <button key={name} type="button" aria-pressed={chip === name} onClick={() => { setChip(name); setLatestCount(5); scrollTopInstant(); }} className={`flex min-h-11 shrink-0 items-center rounded-full px-4 text-[13px] font-semibold transition active:scale-95 ${chip === name ? "bg-white text-black" : "text-zinc-300 hover:text-white"}`}>{name}</button>
@@ -3642,7 +3823,7 @@ export function App() {
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTrending}</h2>
                 <button type="button" onClick={() => { setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
-              <div className="mx-auto mt-3 flex w-full max-w-[760px] flex-col gap-6">
+              <div className="mx-auto mt-3 grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {trending.map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} rank={i + 1} priority={i === 0} />)}
               </div>
             <NextButton label={btnLabel("next", "Next")} onClick={() => { setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} />
@@ -3650,12 +3831,12 @@ export function App() {
             )}
 
             {latestHome.length > 0 && (
-            <section aria-label="Latest videos" className="pt-7 [content-visibility:auto] [contain-intrinsic-size:auto_900px]">
+            <section aria-label="Latest videos" className="pt-7">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{chip === "All" ? texts.secLatest : `${chip} videos`}</h2>
                 <button type="button" onClick={() => openListing({ kind: "feed", name: "New" })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
-              <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+              <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {latestHome.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} badge={v.days <= 6 ? "NEW" : undefined} />)}
               </div>
               {(chip === "All" ? newest.length : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase())).length) > latestCount && (
@@ -3668,12 +3849,12 @@ export function App() {
             )}
 
             {recommendedList.length > 0 && (
-            <section aria-label="Recommended for you" className="pt-7 [content-visibility:auto] [contain-intrinsic-size:auto_900px]">
+            <section aria-label="Recommended for you" className="pt-7">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">Recommended for you</h2>
                 <button type="button" onClick={() => { setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
-              <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+              <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {recommendedList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
             <NextButton label={btnLabel("next", "Next")} onClick={() => { setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} />
@@ -3685,7 +3866,7 @@ export function App() {
                 the Models tab. With none, the section hides instead of
                 parading "0 videos" entries. */}
             {CREATORS.some((c) => c.videos > 0) && (
-            <section aria-label="Popular models" className="pt-9 [content-visibility:auto] [contain-intrinsic-size:auto_900px]">
+            <section aria-label="Popular models" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secModels}</h2>
                 <button type="button" onClick={() => goTab("creators")} className="py-1 text-[13px] text-[var(--dim)]">All models</button>
@@ -3706,7 +3887,7 @@ export function App() {
                 are showcased on home; empty ones stay on the Channels
                 tab, and the section hides when none qualify. */}
             {CHANNELS.some((ch) => Number(ch.videos) > 0) && (
-            <section aria-label="Channels" className="pt-9 [content-visibility:auto] [contain-intrinsic-size:auto_900px]">
+            <section aria-label="Channels" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secChannels}</h2>
                 <button type="button" onClick={() => goTab("channels")} className="py-1 text-[13px] text-[var(--dim)]">All channels</button>
@@ -3723,12 +3904,12 @@ export function App() {
             )}
 
             {becauseList.length > 0 && (
-            <section aria-label={`Because you watch ${becauseCat}`} className="pt-9 [content-visibility:auto] [contain-intrinsic-size:auto_900px]">
+            <section aria-label={`Because you watch ${becauseCat}`} className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secBecause} {becauseCat}</h2>
                 <button type="button" onClick={() => openListing({ kind: "category", name: becauseCat })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
-              <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+              <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {becauseList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
             <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "category", name: becauseCat })} />
@@ -3736,12 +3917,12 @@ export function App() {
             )}
 
             {topRated.length > 0 && (
-            <section aria-label="Top rated" className="pt-9 [content-visibility:auto] [contain-intrinsic-size:auto_900px]">
+            <section aria-label="Top rated" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTopRated}</h2>
                 <button type="button" onClick={() => { setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
-              <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+              <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {topRated.slice(0, 8).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
             <NextButton label={btnLabel("next", "Next")} onClick={() => { setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} />
@@ -3766,12 +3947,12 @@ export function App() {
             <div className="mt-4">
               <label className="relative block max-w-md">
                 <span className="sr-only">Search channels</span>
-                <input value={channelQuery} onChange={(e) => setChannelQuery(e.target.value)} placeholder="Search channels" className="w-full rounded-full border border-[var(--border)] bg-[var(--surface)] py-2.5 pl-4 pr-10 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
+                <input value={channelQuery} onChange={(e) => { setChannelQuery(e.target.value); setChannelPage(1); }} placeholder="Search channels" className="w-full rounded-full border border-[var(--border)] bg-[var(--surface)] py-2.5 pl-4 pr-10 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--accent)]"><Icon n="search" size={18} tone="accent" /></span>
               </label>
             </div>
             <div className="mt-5 grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3">
-              {channelsWithVideos.filter((ch) => !channelQuery.trim() || ch.name.toLowerCase().includes(channelQuery.trim().toLowerCase())).map((ch) => (
+              {channelSlice.map((ch) => (
                 <button key={ch.name} type="button" onClick={() => openListing({ kind: "channel", name: ch.name })} className="relative block overflow-hidden rounded-xl text-left transition active:scale-[0.98]" style={{ aspectRatio: "16/9", background: `linear-gradient(135deg, ${ch.g[0]}, ${ch.g[1]})` }} aria-label={`Channel ${ch.name}`}>
                   <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" aria-hidden="true" />
                   <span className="absolute inset-x-3 bottom-2.5">
@@ -3781,6 +3962,7 @@ export function App() {
                 </button>
               ))}
             </div>
+            <Pagination page={safeChannelPage} total={totalChannelPages} nextLabel={btnLabel("next", "Next")} onChange={(p) => { setChannelPage(p); scrollTopInstant(); }} />
           </section>
         )}
 
@@ -3794,7 +3976,7 @@ export function App() {
             </nav>
             <h1 className="font-display mt-3 text-xl font-black text-white sm:text-2xl">Video Categories</h1>
             <p className="mt-1 text-[13px] text-[var(--dim)]">{CATEGORIES.length} categories</p>
-            <div className="mx-auto mt-3 flex w-full max-w-[760px] flex-col gap-6">
+            <div className="mx-auto mt-3 grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
               {CATEGORIES.map((c) => {
                 const top = topByCategory.get(c.name);
                 return (
@@ -3895,7 +4077,7 @@ export function App() {
                   {adminToken && "clear" in sec && sec.keys.length > 0 && <button type="button" onClick={() => clearHist.mutate()} className="flex items-center gap-1 py-1 text-sm text-[var(--dim)]"><Icon n="trash" size={15} tone="accent" /> Clear</button>}
                 </div>
                 {sec.keys.length === 0 ? <p className="mt-2 text-[var(--dim)]">{sec.empty}</p> : (
-                  <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
+                  <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                     {sec.keys.map((id) => { const v = byId(id); return v ? <VideoCard key={id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} /> : null; })}
                   </div>
                 )}
@@ -3929,14 +4111,16 @@ export function App() {
             <button type="button" onClick={() => goTab("categories")} className="py-1">Categories</button>
             <button type="button" onClick={() => goTab("creators")} className="py-1">Models</button>
             <button type="button" onClick={() => goTab("channels")} className="py-1">Channels</button>
-            <button type="button" onClick={() => openLegal("dmca")} className="py-1">Content removal</button>
+            <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">Content removal</button>
             <button type="button" onClick={() => openLegal("2257")} className="py-1">2257</button>
-            <button type="button" onClick={() => openLegal("dmca")} className="py-1">DMCA</button>
+            <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">DMCA</button>
             <button type="button" onClick={() => openLegal("terms")} className="py-1">Terms</button>
             <button type="button" onClick={() => openLegal("privacy")} className="py-1">Privacy</button>
+            <button type="button" onClick={() => openLegal("about")} className="py-1">About</button>
+            <button type="button" onClick={() => openLegal("contact")} className="py-1">Contact</button>
           </nav>
           {texts.footerText ? <p className="mt-4 leading-relaxed">{texts.footerText}</p> : null}
-          <p className="mt-4 leading-relaxed">© {new Date().getFullYear()} {texts.siteName || "Pulse Video"}. All rights reserved. All models are 18 years of age or older. This site is intended for adults only — you must be 18 or older (or the age of majority in your country) to use it.</p>
+          <p className="mt-4 leading-relaxed">© {new Date().getFullYear()} {texts.siteName || "DESI PORN"}. All rights reserved. All models are 18 years of age or older. This site is intended for adults only — you must be 18 or older (or the age of majority in your country) to use it.</p>
         </footer>
         )}
       </main>
@@ -3947,7 +4131,7 @@ export function App() {
           <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="absolute inset-0 bg-black/70" />
           <div className="absolute inset-y-0 left-0 w-[86vw] max-w-sm overflow-y-auto bg-[#0a0a0a] px-5 pb-28 pt-4">
             <div className="flex items-center justify-between">
-              <LogoText text={texts.logoText ?? "PULSE VIDEO"} />
+              <LogoText text={texts.logoText ?? "DESI PORN"} />
               <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="p-2 text-white"><Icon n="x" tone="accent" /></button>
             </div>
             <p className="mt-4 text-sm font-bold tracking-[0.14em] text-[var(--dim)]">VIDEOS</p>
@@ -3978,11 +4162,13 @@ export function App() {
             </div>
 
             <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-[var(--dim)]" aria-label="Legal">
-              <button type="button" onClick={() => openLegal("dmca")} className="py-1">Content removal</button>
+              <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">Content removal</button>
               <button type="button" onClick={() => openLegal("2257")} className="py-1">2257</button>
-              <button type="button" onClick={() => openLegal("dmca")} className="py-1">DMCA</button>
+              <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">DMCA</button>
               <button type="button" onClick={() => openLegal("terms")} className="py-1">Terms</button>
               <button type="button" onClick={() => openLegal("privacy")} className="py-1">Privacy</button>
+              <button type="button" onClick={() => openLegal("about")} className="py-1">About</button>
+              <button type="button" onClick={() => openLegal("contact")} className="py-1">Contact</button>
             </nav>
           </div>
         </div>
@@ -4049,11 +4235,11 @@ export function App() {
           are still loading, then gets pushed down as they render above
           it. Fixed positioning takes it out of the flow, so it can
           appear or be dismissed without moving anything. It sits above
-          the tab bar (bottom-24, same as the notice toast) and overlays
-          the page's bottom padding while visible, like every cookie
-          banner; the choice still persists. */}
+          the tab bar on mobile (bottom-24, same as the notice toast)
+          and at the very bottom on desktop, where there is no tab bar;
+          the choice still persists. */}
       {!cookieChoice && (
-        <div className="fixed inset-x-0 bottom-24 z-[60] mx-auto w-full max-w-6xl px-4">
+        <div className="fixed inset-x-0 bottom-24 z-[60] mx-auto w-full max-w-6xl px-4 md:bottom-0">
           <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl sm:flex-row sm:items-center" role="region" aria-label="Cookie notice">
             <p className="flex-1 text-sm leading-relaxed text-zinc-200">{texts.cookieText} <button type="button" onClick={() => openLegal("privacy")} className="font-semibold text-[var(--accent)]">Privacy</button></p>
             <div className="flex gap-2.5">
@@ -4064,8 +4250,27 @@ export function App() {
         </div>
       )}
 
-      {/* ===== BOTTOM TAB BAR — identical on mobile & desktop ===== */}
-      <nav aria-label="Main" className={`fixed inset-x-0 bottom-0 z-50 border-t border-[var(--border)] bg-[var(--surface)]/97 pb-safe backdrop-blur transition-transform duration-300 ${chromeHidden ? "translate-y-full" : ""}`}>
+      {/* ===== AGE GATE (item 22) — 18+ confirmation on first entry.
+          A client overlay only: the page loads behind it and the
+          server-rendered meta is untouched, so crawlers still read the
+          site normally. Remembered in localStorage (pv-age). ===== */}
+      {!ageOk && (
+        <div role="dialog" aria-modal="true" aria-label="Age confirmation" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95 px-4">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center shadow-2xl">
+            <div className="flex items-center justify-center"><LogoText text={texts.logoText ?? "DESI PORN"} size={26} /></div>
+            <p className="mt-5 text-lg font-bold text-white">Are you 18 or older?</p>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">This site contains adult content intended only for adults. By entering, you confirm that you are at least 18 years old (or the age of majority in your jurisdiction) and that you agree to our Terms and Privacy Policy.</p>
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button type="button" onClick={confirmAge} className="rounded-full bg-[var(--accent)] py-3 font-bold text-white transition active:scale-95">Yes, I am 18 or older — Enter</button>
+              <button type="button" onClick={() => { window.location.href = "https://www.google.com"; }} className="rounded-full border border-[var(--border)] py-3 font-bold text-white transition active:scale-95">No, take me out</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== BOTTOM TAB BAR — mobile only (item 21): desktop has the
+          header nav, so the tab bar is hidden from md: up. ===== */}
+      <nav aria-label="Main" className={`fixed inset-x-0 bottom-0 z-50 border-t border-[var(--border)] bg-[var(--surface)]/97 pb-safe backdrop-blur transition-transform duration-300 md:hidden ${chromeHidden ? "translate-y-full" : ""}`}>
         <div className="mx-auto grid max-w-6xl grid-cols-5 px-2">
           {bottomTabs.map((t) => {
             const active = navActive === t.key && !drawer;

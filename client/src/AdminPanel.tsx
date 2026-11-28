@@ -10,6 +10,7 @@ import {
   parseDuration, parseViews, videoToAdmin, VIDEOS, CATEGORIES, CREATORS, CHANNELS, TAGS,
 } from "../../lib/catalog";
 import type { AdCreative, AdsConfig, AdminState, AdminVideo, Video } from "../../lib/catalog";
+import { api, type ReportRow } from "./api";
 import { Icon, Thumb } from "./App";
 
 /* ---------------- CSV (import / export) ---------------- */
@@ -203,7 +204,52 @@ const TEXT_FIELDS: { key: string; label: string }[] = [
   { key: "contactEmail", label: "Contact email (DMCA / removal requests)" },
   { key: "dmcaText", label: "DMCA page text" },
   { key: "recordText", label: "2257 records page text" },
+  { key: "aboutText", label: "About page text" },
+  { key: "contactText", label: "Contact page text" },
 ];
+
+/* DMCA / content-removal reports (item 7). Lists the takedown notices
+   visitors filed through the DMCA page form, newest first. Deleting
+   one removes it from the store. */
+function ReportsSection({ adminToken, flash }: { adminToken: string; flash: (msg: string) => void }) {
+  const [reports, setReports] = useState<ReportRow[] | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => {
+    setErr("");
+    api.listReports({ token: adminToken }).then((r) => setReports(r.reports)).catch(() => { setErr("Could not load reports."); setReports([]); });
+  };
+  useEffect(load, [adminToken]);
+  const remove = (id: number) => {
+    api.deleteReport({ token: adminToken, id }).then(() => { setReports((rs) => (rs ?? []).filter((r) => r.id !== id)); flash("Report deleted"); }).catch(() => flash("Could not delete the report"));
+  };
+  return (
+    <section aria-label="DMCA reports">
+      <h2 className="font-display text-lg font-extrabold text-white">Reports</h2>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">Takedown notices filed through the DMCA page form, newest first. Remove the reported video from Videos once a notice is confirmed.</p>
+      {err && <p role="alert" className="mt-3 rounded-xl bg-red-500/15 px-4 py-2.5 text-sm font-semibold text-red-300">{err}</p>}
+      {reports === null && <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>}
+      {reports !== null && reports.length === 0 && <p className="mt-4 text-sm text-[var(--dim)]">No reports yet.</p>}
+      {reports !== null && reports.length > 0 && (
+        <ul className="mt-4 space-y-3">
+          {reports.map((r) => (
+            <li key={r.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-white/10">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-white">{r.name} <span className="font-normal text-[var(--dim)]">· {r.email}</span></p>
+                  <p className="mt-0.5 text-xs text-[var(--dim)]">{new Date(r.createdAt).toLocaleString()}</p>
+                </div>
+                <button type="button" onClick={() => remove(r.id)} className="shrink-0 rounded-full bg-[var(--surface2)] px-3.5 py-1.5 text-xs font-bold text-red-300 transition active:scale-95">Delete</button>
+              </div>
+              <a href={r.url} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all text-sm font-semibold text-[var(--accent)]">{r.url}</a>
+              <p className="mt-1.5 text-sm leading-relaxed text-zinc-200">{r.work}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 
 const ADMIN_SECTIONS = [
   { id: "dashboard", label: "Dashboard" },
@@ -214,6 +260,7 @@ const ADMIN_SECTIONS = [
   { id: "videos", label: "Videos" },
   { id: "taxonomy", label: "Categories / Models / Channels / Tags" },
   { id: "csv", label: "CSV Import" },
+  { id: "reports", label: "Reports" },
 ] as const;
 type AdminSection = (typeof ADMIN_SECTIONS)[number]["id"];
 type TaxTab = "categories" | "models" | "channels" | "tags";
@@ -225,7 +272,7 @@ type TaxTab = "categories" | "models" | "channels" | "tags";
    All edits live in one AdminState working copy: text,
    button and SEO sections persist with their Save buttons; video,
    taxonomy and CSV changes save immediately through onSave. */
-export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flash, theme, onToggleTheme, saveDisabled, saveError, onDismissSaveError, staleBanner, onReloadPanel, onKeepEdits, onDirtyChange, otherTabOpen }: {
+export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flash, theme, onToggleTheme, saveDisabled, saveError, onDismissSaveError, staleBanner, onReloadPanel, onKeepEdits, onDirtyChange, otherTabOpen, adminToken }: {
   initial: AdminState;
   onSave: (st: AdminState) => void;
   onReset: () => void;
@@ -243,6 +290,8 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
   onKeepEdits: () => void;
   onDirtyChange: (dirty: boolean) => void;
   otherTabOpen: boolean;
+  /* Admin session token, for the Reports section (list/delete). */
+  adminToken: string;
 }) {
   const [st, setSt] = useState<AdminState>(() => JSON.parse(JSON.stringify(initial)) as AdminState);
   const [section, setSection] = useState<AdminSection>("dashboard");
@@ -676,7 +725,7 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
               </div>
               <div className="mt-5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4" aria-label="Search result preview">
                 <p className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">Search result preview</p>
-                <p className="mt-2.5 text-xs text-emerald-500">pulsevideo.example</p>
+                <p className="mt-2.5 text-xs text-emerald-500">desi4kporn.site</p>
                 <p className="mt-0.5 text-lg font-semibold leading-snug text-[#8ab4f8]">{st.seo.siteTitle || "—"}</p>
                 <p className="mt-0.5 line-clamp-2 text-sm leading-relaxed text-zinc-300">{st.seo.metaDescription || "—"}</p>
               </div>
@@ -786,7 +835,6 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
                     <AInput label="SEO description" value={form.seoDescription ?? ""} onChange={(v) => setForm({ ...form, seoDescription: v })} />
                     <div className="flex flex-wrap items-center gap-5 sm:col-span-2">
                       <ACheck label="Featured" checked={form.featured} onChange={(v) => setForm({ ...form, featured: v })} />
-                      <ACheck label="NEW badge" checked={form.badgeNew} onChange={(v) => setForm({ ...form, badgeNew: v })} />
                       <ACheck label="HD" checked={form.hd} onChange={(v) => setForm({ ...form, hd: v })} />
                     </div>
                   </div>
@@ -1001,6 +1049,10 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
                 </div>
               )}
             </section>
+          )}
+
+          {section === "reports" && (
+            <ReportsSection adminToken={adminToken} flash={flash} />
           )}
         </div>
       </div>

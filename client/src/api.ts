@@ -21,6 +21,37 @@ export interface EmbedFileResult {
   expiresAt: number | null;
 }
 
+export interface ReportRow {
+  id: number;
+  createdAt: number;
+  name: string;
+  email: string;
+  url: string;
+  work: string;
+}
+
+export interface ReportInput {
+  name: string;
+  email: string;
+  url: string;
+  work: string;
+  perjury: true;
+}
+
+export interface CommentRow {
+  id: number;
+  createdAt: number;
+  videoId: string;
+  name: string;
+  text: string;
+}
+
+export interface CommentInput {
+  videoId: string;
+  name: string;
+  text: string;
+}
+
 export interface ViewerState {
   likes: string[];
   saves: string[];
@@ -155,4 +186,13 @@ export const api = {
   resetAdminState: (args: { token: string }): Promise<{ ok: true }> => call("resetAdminState", args),
   resolveEmbedFile: (args: { embedUrl: string }): Promise<EmbedFileResult> =>
     call("resolveEmbedFile", args),
+  /* DMCA / content-removal reports (item 7): anyone can file one;
+     the admin reads and deletes them from the Reports section. */
+  submitReport: (args: ReportInput): Promise<{ ok: true }> => call("submitReport", { ...args }),
+  listReports: (args: { token: string }): Promise<{ reports: ReportRow[] }> => call("listReports", args),
+  deleteReport: (args: { token: string; id: number }): Promise<{ ok: true }> => call("deleteReport", args),
+  /* Video comments (item 14): anyone can read and write; delete is admin-only. */
+  submitComment: (args: CommentInput): Promise<{ ok: true; id: number }> => call("submitComment", { ...args }),
+  listComments: (args: { videoId: string }): Promise<{ comments: CommentRow[] }> => call("listComments", args),
+  deleteComment: (args: { token: string; id: number }): Promise<{ ok: true }> => call("deleteComment", args),
 };

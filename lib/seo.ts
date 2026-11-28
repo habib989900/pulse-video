@@ -243,7 +243,7 @@ export async function getVideoForPage(videoId: string): Promise<{ video: Video; 
   const eff = buildEffective(admin);
   const video = eff.videos.find((v) => v.id === videoId);
   if (!video) return null;
-  return { video, brand: admin.texts.siteName || "Pulse Video" };
+  return { video, brand: admin.texts.siteName || "DESI PORN" };
 }
 
 const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

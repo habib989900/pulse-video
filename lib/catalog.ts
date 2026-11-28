@@ -1,4 +1,4 @@
-// Shared catalog + SEO logic for PULSE VIDEO (Vercel port).
+// Shared catalog + SEO logic for DESI PORN (Vercel port).
 //
 // Pure TypeScript — no React, no DOM, no Node APIs — so both the Vite
 // client (client/src/App.tsx) and the Vercel Serverless Functions
@@ -48,6 +48,21 @@ export type Video = {
 
 export const fmtViews = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`;
+/* Relative time for a timestamp ("just now", "5 minutes ago", …) —
+   used for comment dates. */
+export const timeAgo = (ts: number) => {
+  const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `${d} day${d === 1 ? "" : "s"} ago`;
+  const mo = Math.floor(d / 30);
+  if (mo < 12) return `${mo} month${mo === 1 ? "" : "s"} ago`;
+  return `${Math.floor(mo / 12)} year${Math.floor(mo / 12) === 1 ? "" : "s"} ago`;
+};
 export const fmtDur = (s: number) => s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const ageFromDays = (d: number) =>
   d <= 0 ? "12 hours ago" : d === 1 ? "1 day ago" : d < 30 ? `${d} days ago` : d < 60 ? "1 month ago" : d < 365 ? `${Math.floor(d / 30)} months ago` : d < 730 ? "1 year ago" : `${Math.floor(d / 365)} years ago`;
@@ -171,8 +186,8 @@ const normAd = (d: AdCreative, p?: Partial<AdCreative>): AdCreative => ({
 });
 
 export const DEFAULT_TEXTS: Record<string, string> = {
-  siteName: "Pulse Video",
-  logoText: "PULSE VIDEO",
+  siteName: "DESI PORN",
+  logoText: "DESI PORN",
   homeH1: "Stream Free Videos in HD",
   secTrending: "Trending now",
   secLatest: "Latest videos",
@@ -181,13 +196,15 @@ export const DEFAULT_TEXTS: Record<string, string> = {
   secBecause: "Because you watch",
   secTopRated: "Top rated",
   searchPlaceholder: "Search videos, models, tags",
-  footerText: "pulsevideo.example · For adults only. You must be 18 or older to use this site.",
+  footerText: "desi4kporn.site · For adults only. You must be 18 or older to use this site.",
   cookieText: "We use cookies to run this site and show ads.",
-  termsText: "Terms of Use\n\nBy using this site you confirm you are at least 18 years old, or the age of majority in your country, whichever is higher.\n\nVideos on this site are hosted by third-party services and embedded here for viewing. We do not host video files ourselves and we do not control the content of embedded videos.\n\nYou agree not to misuse the site, attempt to access the admin panel without authorisation, or scrape the site in a way that harms its operation.\n\nAll videos, names and artwork remain the property of their respective owners. If you believe content on this site infringes your rights, contact the site owner and it will be reviewed.\n\nThese terms may change from time to time. Continued use of the site after a change means you accept the updated terms.",
-  privacyText: "Privacy Policy\n\nThis site does not require an account and does not ask for your name, email or payment details.\n\nLikes, saves, follows and watch history are stored anonymously on the site's server so the site can show them back to you; they are not linked to any personal identity.\n\nVideos play from third-party video services. When you play a video, that service may receive your IP address and browser information, as if you had visited it directly. This site sends no referrer with video requests.\n\nWe use cookies only to remember your preferences on this device (such as light or dark mode). We do not run advertising trackers of our own.\n\nIf you contact the site owner, your message is used only to answer you. You can ask for your data to be removed at any time.",
+  termsText: "Terms of Use\n\nLast updated: November 29, 2026. This site (\"DESI PORN\") is operated by the site owner. Contact: {contactEmail}.\n\n1. Acceptance. By accessing or using this site you agree to these Terms of Use. If you do not agree, do not use the site.\n\n2. Age restriction. This site contains adult material intended only for adults. By using this site you confirm that you are at least 18 years old, or the age of majority in your jurisdiction, whichever is higher. If you are under that age, leave this site immediately.\n\n3. The service. Videos on this site are hosted by third-party services and embedded here for viewing. We do not host video files ourselves, we do not upload or produce the videos, and we do not control the content of embedded videos. Playback, quality and availability depend on the third-party service that hosts each video.\n\n4. Acceptable use. You agree not to misuse the site, not to attempt to access the admin panel or any non-public area without authorisation, not to scrape, copy or redistribute the site's catalog in a way that harms its operation, and not to use the site for any unlawful purpose.\n\n5. Intellectual property. All videos, names, images and artwork remain the property of their respective owners. We respect copyright. If you believe content on this site infringes your rights, see the DMCA page for how to file a takedown notice. We review every notice and remove infringing content promptly.\n\n6. Content. Embedded videos are provided by third parties. We do not endorse any video, model or channel, and we are not responsible for the accuracy or legality of third-party content. If you find content that should not be here, use the Report button on the video page or the DMCA page.\n\n7. No warranties. The site is provided 'as is' and 'as available', without warranties of any kind, express or implied, including that it will be uninterrupted, error-free, or free of harmful components.\n\n8. Limitation of liability. To the fullest extent permitted by law, the site owner is not liable for any direct, indirect, incidental or consequential damages arising from your use of the site or from any content on it.\n\n9. Changes. These terms may change from time to time. Continued use of the site after a change means you accept the updated terms.\n\n10. Contact. Questions about these terms can be sent to {contactEmail}.",
+  privacyText: "Privacy Policy\n\nLast updated: November 29, 2026. This site (\"DESI PORN\") is operated by the site owner. Contact: {contactEmail}.\n\n1. No accounts. This site does not require an account and does not ask for your name, email address, payment details or any other personal information to watch videos.\n\n2. What we store. Likes, saves, follows and watch history are stored anonymously on the site's server, keyed to a random identifier kept in your own browser, so the site can show them back to you. They are not linked to any personal identity, and we do not sell or share them with anyone.\n\n3. Third-party video services. Videos play from third-party video services. When you play a video, that service may receive your IP address and browser information, as if you had visited it directly. This site sends no referrer header with video requests. Those services have their own privacy policies, which govern what they collect.\n\n4. Cookies. We use cookies and local storage only to remember your preferences on this device (such as light or dark mode, and the age confirmation). We do not run advertising trackers of our own. You can clear these at any time from your browser settings; the site will keep working.\n\n5. Reports and contact. If you file a takedown report or contact the site owner, the information you provide (your name, email address and the details of your report) is used only to review and answer your message. It is not shared with anyone else except where the law requires it.\n\n6. Your rights. You can ask for the data stored for your browser identifier to be removed at any time by contacting {contactEmail}. Clearing your browser storage also removes the local identifier, so the site will no longer associate new activity with your old history.\n\n7. Children. This site is for adults only. We do not knowingly collect information from anyone under 18. If you believe a person under 18 has provided information to us, contact {contactEmail} and it will be removed.\n\n8. Changes. This policy may change from time to time. Continued use of the site after a change means you accept the updated policy.",
   contactEmail: "",
   dmcaText: "DMCA — Copyright Takedown\n\nIf you believe content on this site infringes your copyright, send a takedown notice to {contactEmail} with all of the following:\n\n1. The URL of the video or page on this site.\n2. The original work that was copied, and where it can be found.\n3. Your name and email address, and a statement that you are the copyright owner or authorised to act for the owner.\n4. A statement, made under penalty of perjury, that the use is not authorised by the owner, its agent or the law.\n5. Your physical or electronic signature.\n\nWe review every notice and remove infringing content promptly. Videos on this site are hosted by third-party services and embedded here; where the video is hosted elsewhere, we also forward the notice to the hosting service.",
   recordText: "18 U.S.C. 2257 Records\n\nAll models, actors, actresses and other persons who appear in any visual depiction of actual sexually explicit conduct on this site were over the age of eighteen (18) years at the time the depiction was created.\n\nThis site does not produce the videos shown here: they are hosted by third-party services and embedded for viewing. The records required by 18 U.S.C. 2257 for depictions on this site are therefore kept by the producers of those depictions, not by this site.\n\nFor questions about records, contact {contactEmail}.",
+  aboutText: "About DESI PORN\n\nDESI PORN is a free video site. Watch thousands of videos in HD - trending clips, the latest uploads, top-rated videos and the longest videos - without an account, without a subscription, and without paying anything.\n\nVideos on this site are hosted by third-party services and embedded here for viewing. We do not host video files ourselves. Use the search, categories, tags, models and channels to find what you like, save videos to Watch later, and like the ones you enjoy.\n\nEverything on this site is free. There is no premium membership and no locked content.\n\nIf you find content that should not be here, use the Report button on the video page or the DMCA page. For anything else, see the Contact page.",
+  contactText: "Contact\n\nFor questions, feedback, takedown notices and record requests, write to {contactEmail}.\n\nTakedown notices: use the report form on the DMCA page, or email {contactEmail} with the URL of the video, the original work, and your name and email address. We review every notice and remove infringing content promptly.\n\nSupport: this site has no account system, so there is nothing to log in to and no password to reset. If a video does not play, try refreshing the page or another browser; if it still does not play, send us the video URL and we will look into it.",
 };
 
 export const DEFAULT_BUTTONS: AdminState["buttons"] = [
@@ -201,10 +218,10 @@ export const DEFAULT_BUTTONS: AdminState["buttons"] = [
 ];
 
 export const DEFAULT_SEO: AdminState["seo"] = {
-  siteTitle: "Pulse Video | Stream Free Videos in HD",
+  siteTitle: "DESI PORN | Stream Free Videos in HD",
   metaDescription: "Watch free videos in HD — trending, latest and top rated videos, models and channels, updated daily.",
   metaKeywords: "videos, streaming, hd videos, trending videos, models, channels",
-  ogTitle: "Pulse Video",
+  ogTitle: "DESI PORN",
   ogDescription: "Watch free videos in HD — trending, latest and top rated videos, models and channels, updated daily.",
 };
 
@@ -845,7 +862,7 @@ export function videoSitemapBlock(v: Video): string | null {
   const thumb = v.thumbnailUrl;
   if (!thumb || isVideoFileUrl(thumb) || !/^https?:\/\//i.test(thumb)) return null;
   const title = v.title.replace(/\s+/g, " ").trim().slice(0, 100);
-  const desc = (v.description?.replace(/\s+/g, " ").trim() || `Watch ${v.title} — streaming in HD on Pulse Video.`).slice(0, 2048);
+  const desc = (v.description?.replace(/\s+/g, " ").trim() || `Watch ${v.title} — streaming in HD on DESI PORN.`).slice(0, 2048);
   const lines = [
     `    <video:thumbnail_loc>${xmlEsc(thumb)}</video:thumbnail_loc>`,
     `    <video:title>${xmlEsc(title)}</video:title>`,

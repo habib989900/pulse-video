@@ -11,15 +11,23 @@ import { checkAdminCode, issueAdminToken, requireAdmin } from "./admin-auth.js";
 import { parseAdminState, toSlimAdminState } from "./catalog.js";
 import { resolveEmbedFile, type EmbedFileResult } from "./resolve-embed.js";
 import {
+  addComment,
+  addReport,
   clearHistory,
+  deleteComment,
+  deleteReport,
   getAdminPayload,
   invalidateSitemapCache,
+  listComments,
   listInteractions,
+  listReports,
   recordHistory,
   resetAdminPayload,
   saveAdminPayload,
   toggleInteraction,
+  type CommentRow,
   type InteractionKind,
+  type ReportRow,
 } from "./store.js";
 
 const kindEnum = z.enum(["like", "save", "follow", "history", "dislike"]);
@@ -176,6 +184,75 @@ export const ACTIONS: Record<string, ActionDef> = {
       }
       if (!args.viewer) throw new Error("viewer is required");
       await clearHistory(args.viewer);
+      return { ok: true as const };
+    },
+  },
+
+  /* DMCA / content-removal reports (item 7, 2026-11-29). submitReport
+     is public — anyone can file a takedown notice, and it is stored
+     (no email is sent) so it works even before the owner sets a
+     contact email. listReports / deleteReport are admin-only and
+     feed the Reports section in the admin panel. */
+  submitReport: {
+    request: z.object({
+      name: z.string().trim().min(1).max(120),
+      email: z.string().trim().email().max(120),
+      url: z.string().trim().min(1).max(500),
+      work: z.string().trim().min(1).max(2000),
+      perjury: z.literal(true),
+    }),
+    handler: async (args: { name: string; email: string; url: string; work: string; perjury: true }) => {
+      await addReport({ name: args.name, email: args.email, url: args.url, work: args.work });
+      return { ok: true as const };
+    },
+  },
+
+  listReports: {
+    request: z.object({ token: z.string().max(500) }),
+    handler: async (args: { token: string }) => {
+      requireAdmin(args.token);
+      const reports: ReportRow[] = await listReports();
+      return { reports };
+    },
+  },
+
+  deleteReport: {
+    request: z.object({ token: z.string().max(500), id: z.number().int().positive() }),
+    handler: async (args: { token: string; id: number }) => {
+      requireAdmin(args.token);
+      await deleteReport(args.id);
+      return { ok: true as const };
+    },
+  },
+
+  /* Video comments (item 14, 2026-11-29). submitComment / listComments
+     are public — anyone can read a video's thread and write a comment.
+     deleteComment is admin-only (moderation from the panel). */
+  submitComment: {
+    request: z.object({
+      videoId: z.string().min(1).max(120),
+      name: z.string().trim().min(1).max(60),
+      text: z.string().trim().min(1).max(1000),
+    }),
+    handler: async (args: { videoId: string; name: string; text: string }) => {
+      const row = await addComment({ videoId: args.videoId, name: args.name, text: args.text });
+      return { ok: true as const, id: row.id };
+    },
+  },
+
+  listComments: {
+    request: z.object({ videoId: z.string().min(1).max(120) }),
+    handler: async (args: { videoId: string }) => {
+      const comments: CommentRow[] = await listComments(args.videoId);
+      return { comments };
+    },
+  },
+
+  deleteComment: {
+    request: z.object({ token: z.string().max(500), id: z.number().int().positive() }),
+    handler: async (args: { token: string; id: number }) => {
+      requireAdmin(args.token);
+      await deleteComment(args.id);
       return { ok: true as const };
     },
   },

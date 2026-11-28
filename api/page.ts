@@ -63,7 +63,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const payload = await getAdminPayload();
       const admin = parseAdminState(payload);
       const eff = buildEffective(admin);
-      const brand = admin.texts.siteName || "Pulse Video";
+      const brand = admin.texts.siteName || "DESI PORN";
       const meta = buildRoutePageMeta(siteBaseFromRequest(req), route, brand, eff);
       if (meta) html = injectVideoMeta(html, meta);
     } catch (err) {
@@ -88,6 +88,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   // The meta changes when the admin edits the video, but the shell is
   // the same for every visitor — cache briefly at the edge.
-  res.setHeader("Cache-Control", "public, max-age=300, s-maxage=300");
+  res.setHeader("Cache-Control", "public, max-age=60, s-maxage=60");
   return res.status(200).send(html);
 }
