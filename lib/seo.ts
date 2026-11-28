@@ -23,6 +23,7 @@ import {
   isoDuration,
   parseAdminState,
   publicUrl,
+  slugify,
   resolveEmbed,
   type Video,
 } from "./catalog.js";
@@ -93,8 +94,8 @@ export interface VideoPageMeta {
 export function buildVideoPageMeta(base: string, v: Video, brand: string): VideoPageMeta {
   const title = `${v.seoTitle || v.title} | ${brand}`;
   const rawDesc = v.seoDescription || v.description || `Watch ${v.title} — streaming in HD on ${brand}.`;
-  const description = rawDesc.replace(/\s+/g, " ").trim().slice(0, 300);
-  const ogImage = v.thumbnailUrl && !isVideoFileUrl(v.thumbnailUrl) ? v.thumbnailUrl : `${base}og-image.svg`;
+  const description = rawDesc.replace(/\s+/g, " ").trim().slice(0, 160);
+  const ogImage = v.thumbnailUrl && !isVideoFileUrl(v.thumbnailUrl) ? v.thumbnailUrl : `${base}og-image.png`;
   const canonical = publicUrl(base, `/video/${v.id}`);
   const dur = isoDuration(v.durationSec);
   const jsonLd: Record<string, unknown> = {
@@ -117,6 +118,115 @@ export function buildVideoPageMeta(base: string, v: Video, brand: string): Video
     genre: v.category,
   };
   return { title, description, ogImage, canonical, brand, jsonLd };
+}
+
+
+/* ---------------- Server meta for taxonomy / feed / tab pages ----------------
+   Same idea as the per-video inject, for the sitemap's non-video URLs:
+   a category, model, channel, tag, feed or tab page gets its own title,
+   description, OG/canonical and ItemList JSON-LD in the first HTML
+   response, so link unfurlers (X, Facebook, Telegram, WhatsApp) and AI
+   crawlers — which do not run JS — see the real page, not the generic
+   home shell. Returns null when the route names nothing (unknown slug):
+   the caller then serves the plain shell and the client shows its 404. */
+export function buildRoutePageMeta(
+  base: string,
+  route: string,
+  brand: string,
+  eff: ReturnType<typeof buildEffective>,
+): VideoPageMeta | null {
+  const clean = (s: string) => s.replace(/\s+/g, " ").trim();
+  const cap = (s: string, n = 160) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+  const ogImage = `${base}og-image.png`;
+  const videosFor = (kind: string, name: string): Video[] => {
+    const q = name.toLowerCase();
+    if (kind === "category") return eff.videos.filter((v) => v.category === name || v.tags.includes(q));
+    if (kind === "creator") return eff.videos.filter((v) => v.creator === name || v.models.includes(name));
+    if (kind === "channel") {
+      const ch = eff.channels.find((c) => c.name === name);
+      return ch ? eff.videos.filter((v) => v.creator === ch.creator || v.channel === ch.name) : [];
+    }
+    if (kind === "tag") return eff.videos.filter((v) => v.tags.includes(q) || v.category.toLowerCase() === q);
+    return [];
+  };
+  const itemList = (title: string, list: Video[], crumb: { name: string; item: string }[]) => {
+    const graph: Record<string, unknown>[] = [{
+      "@type": "ItemList",
+      name: title,
+      numberOfItems: list.length,
+      itemListElement: list.slice(0, 20).map((v, i) => ({ "@type": "ListItem", position: i + 1, name: v.title, url: publicUrl(base, `/video/${v.id}`) })),
+    }];
+    graph.push({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: publicUrl(base, "/") },
+        ...crumb.map((c, i) => ({ "@type": "ListItem", position: i + 2, name: c.name, item: c.item })),
+      ],
+    });
+    return { "@context": "https://schema.org", "@graph": graph };
+  };
+  const mk = (title: string, description: string, canonical: string, list: Video[], crumb: { name: string; item: string }[]): VideoPageMeta => ({
+    title: `${title} | ${brand}`,
+    description: cap(clean(description)),
+    ogImage,
+    canonical,
+    brand,
+    jsonLd: itemList(title, list, crumb),
+  });
+
+  // Feed pages: /most-popular, /top-rated, /latest-updates, /longest, /recommended
+  const feeds: Record<string, { label: string; title: string }> = {
+    "/most-popular": { label: "Trending", title: "Top Trending Videos" },
+    "/top-rated": { label: "Top rated", title: "Top Rated Collection" },
+    "/latest-updates": { label: "New", title: "Just Added Videos" },
+    "/longest": { label: "Longest", title: "Longest Videos" },
+    "/recommended": { label: "Recommended", title: "Recommended Videos" },
+  };
+  if (feeds[route]) {
+    const f = feeds[route];
+    const sorted = [...eff.videos].sort((a, b) =>
+      f.label === "Trending" ? b.views - a.views
+      : f.label === "Top rated" ? b.rating - a.rating
+      : f.label === "New" ? a.days - b.days
+      : f.label === "Longest" ? b.durationSec - a.durationSec
+      : b.views - a.views);
+    return mk(f.title, `${f.title} — watch free videos in HD on ${brand}, updated daily.`, publicUrl(base, route), sorted, [{ name: f.title, item: publicUrl(base, route) }]);
+  }
+  // Tab pages: /categories, /models, /channels, /tags
+  const tabs: Record<string, { title: string; desc: string }> = {
+    "/categories": { title: "Video Categories", desc: `Browse all video categories on ${brand} — ${eff.categories.length} categories of free HD videos.` },
+    "/models": { title: "Models with the Most Videos", desc: `Models on ${brand} — ${eff.creators.length} models with free HD videos.` },
+    "/channels": { title: "Channels", desc: `Channels on ${brand} — ${eff.channels.length} channels of free HD videos.` },
+    "/tags": { title: "Video Tags", desc: `Browse videos by tag on ${brand} — ${eff.tags.length} tags from A to Z.` },
+  };
+  if (tabs[route]) {
+    const t = tabs[route];
+    return mk(t.title, t.desc, publicUrl(base, route), eff.videos, [{ name: t.title, item: publicUrl(base, route) }]);
+  }
+  // Taxonomy pages: /categories/<slug>, /models/<slug>, /channels/<slug>, /tag/<slug>
+  const m = route.match(/^\/(categories|models|channels|tag)\/(.+)$/);
+  if (!m) return null;
+  const [, head, slug] = m;
+  const kind = head === "categories" ? "category" : head === "models" ? "creator" : head === "channels" ? "channel" : "tag";
+  const pool = kind === "category" ? eff.categories.map((c) => c.name)
+    : kind === "creator" ? eff.creators.map((c) => c.name)
+    : kind === "channel" ? eff.channels.map((c) => c.name)
+    : eff.tags.map((t) => t.name);
+  const name = pool.find((n) => slugify(n) === slug);
+  if (!name) return null;
+  const list = videosFor(kind, name);
+  const n = list.length;
+  const desc =
+    kind === "category" ? `${name} videos — watch ${n} free ${name} videos in HD on ${brand}, updated daily.`
+    : kind === "creator" ? `${name} videos — watch ${n} videos featuring model ${name} in HD on ${brand}.`
+    : kind === "channel" ? `${name} channel — watch ${n} videos from ${name} in HD on ${brand}.`
+    : `Videos tagged "${name}" — ${n} free videos in HD on ${brand}.`;
+  const seg = kind === "category" ? "Categories" : kind === "creator" ? "Models" : kind === "channel" ? "Channels" : "Tags";
+  const segRoute = kind === "category" ? "/categories" : kind === "creator" ? "/models" : kind === "channel" ? "/channels" : "/tags";
+  return mk(`${name} Videos`, desc, publicUrl(base, route), list, [
+    { name: seg, item: publicUrl(base, segRoute) },
+    { name, item: publicUrl(base, route) },
+  ]);
 }
 
 /** The effective video (if any) for a video page, plus the site brand
@@ -199,7 +309,12 @@ export function injectVideoMeta(indexHtml: string, meta: VideoPageMeta): string 
     /<link rel="canonical" href="[^"]*" \/>/,
     `<link rel="canonical" href="${escAttr(meta.canonical)}" />`,
   );
-  const jsonLd = `<script type="application/ld+json">\n      ${JSON.stringify(meta.jsonLd)}\n    </script>`;
-  html = html.replace("</head>", `    ${jsonLd}\n  </head>`);
+  /* Replace the shell's #pv-jsonld block (same id) instead of appending a
+     second JSON-LD script: the client effect reuses #pv-jsonld too, so
+     there is exactly one structured-data block at every stage. */
+  const jsonLd = `<script id="pv-jsonld" type="application/ld+json">\n      ${JSON.stringify(meta.jsonLd)}\n    </script>`;
+  const pvRe = /<script id="pv-jsonld" type="application\/ld\+json">[\s\S]*?<\/script>/;
+  if (pvRe.test(html)) html = html.replace(pvRe, jsonLd);
+  else html = html.replace("</head>", `    ${jsonLd}\n  </head>`);
   return html;
 }

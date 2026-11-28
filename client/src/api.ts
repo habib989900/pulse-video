@@ -42,6 +42,26 @@ function timeoutSignal(ms: number): AbortSignal {
   return c.signal;
 }
 
+/* Per-viewer identity (2026-11-29): the site has no accounts, so each
+   browser gets a stable random id in localStorage. Likes, saves,
+   follows and watch history are scoped to it server-side — without this
+   every visitor saw everyone else's likes and history. */
+export function viewerId(): string {
+  try {
+    const k = "pv-viewer";
+    let v = window.localStorage.getItem(k);
+    if (!v) {
+      v = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+        ? crypto.randomUUID()
+        : `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(k, v);
+    }
+    return v;
+  } catch {
+    return "pv-anon";
+  }
+}
+
 async function call<T>(action: string, args: Record<string, unknown>): Promise<T> {
   let res: Response;
   try {
@@ -69,7 +89,7 @@ async function call<T>(action: string, args: Record<string, unknown>): Promise<T
 }
 
 export const api = {
-  getState: (_args: Record<string, never>): Promise<ViewerState> => call("getState", _args),
+  getState: (): Promise<ViewerState> => call("getState", { viewer: viewerId() }),
   getAdminState: (_args: Record<string, never>): Promise<{ payload: string | null }> =>
     call("getAdminState", _args),
   /* Slim public-listing variant of getAdminState (speed round,
@@ -125,9 +145,9 @@ export const api = {
     }
   },
   toggleInteraction: (args: { kind: InteractionKind; itemKey: string }): Promise<{ active: boolean }> =>
-    call("toggleInteraction", args),
-  recordHistory: (args: { itemKey: string }): Promise<{ ok: true }> => call("recordHistory", args),
-  clearHistory: (args: { token: string }): Promise<{ ok: true }> => call("clearHistory", args),
+    call("toggleInteraction", { ...args, viewer: viewerId() }),
+  recordHistory: (args: { itemKey: string }): Promise<{ ok: true }> => call("recordHistory", { ...args, viewer: viewerId() }),
+  clearHistory: (): Promise<{ ok: true }> => call("clearHistory", { viewer: viewerId() }),
   verifyAdminCode: (args: { code: string }): Promise<{ admin: boolean; token: string | null }> =>
     call("verifyAdminCode", args),
   saveAdminState: (args: { payload: string; token: string }): Promise<{ ok: true }> =>

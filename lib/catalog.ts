@@ -185,6 +185,9 @@ export const DEFAULT_TEXTS: Record<string, string> = {
   cookieText: "We use cookies to run this site and show ads.",
   termsText: "Terms of Use\n\nBy using this site you confirm you are at least 18 years old, or the age of majority in your country, whichever is higher.\n\nVideos on this site are hosted by third-party services and embedded here for viewing. We do not host video files ourselves and we do not control the content of embedded videos.\n\nYou agree not to misuse the site, attempt to access the admin panel without authorisation, or scrape the site in a way that harms its operation.\n\nAll videos, names and artwork remain the property of their respective owners. If you believe content on this site infringes your rights, contact the site owner and it will be reviewed.\n\nThese terms may change from time to time. Continued use of the site after a change means you accept the updated terms.",
   privacyText: "Privacy Policy\n\nThis site does not require an account and does not ask for your name, email or payment details.\n\nLikes, saves, follows and watch history are stored anonymously on the site's server so the site can show them back to you; they are not linked to any personal identity.\n\nVideos play from third-party video services. When you play a video, that service may receive your IP address and browser information, as if you had visited it directly. This site sends no referrer with video requests.\n\nWe use cookies only to remember your preferences on this device (such as light or dark mode). We do not run advertising trackers of our own.\n\nIf you contact the site owner, your message is used only to answer you. You can ask for your data to be removed at any time.",
+  contactEmail: "",
+  dmcaText: "DMCA — Copyright Takedown\n\nIf you believe content on this site infringes your copyright, send a takedown notice to {contactEmail} with all of the following:\n\n1. The URL of the video or page on this site.\n2. The original work that was copied, and where it can be found.\n3. Your name and email address, and a statement that you are the copyright owner or authorised to act for the owner.\n4. A statement, made under penalty of perjury, that the use is not authorised by the owner, its agent or the law.\n5. Your physical or electronic signature.\n\nWe review every notice and remove infringing content promptly. Videos on this site are hosted by third-party services and embedded here; where the video is hosted elsewhere, we also forward the notice to the hosting service.",
+  recordText: "18 U.S.C. 2257 Records\n\nAll models, actors, actresses and other persons who appear in any visual depiction of actual sexually explicit conduct on this site were over the age of eighteen (18) years at the time the depiction was created.\n\nThis site does not produce the videos shown here: they are hosted by third-party services and embedded for viewing. The records required by 18 U.S.C. 2257 for depictions on this site are therefore kept by the producers of those depictions, not by this site.\n\nFor questions about records, contact {contactEmail}.",
 };
 
 export const DEFAULT_BUTTONS: AdminState["buttons"] = [
@@ -489,6 +492,18 @@ function decodeEntities(s: string): string {
     .replace(/&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/&hellip;/g, "…")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&rsquo;/g, "’")
+    .replace(/&lsquo;/g, "‘")
+    .replace(/&rdquo;/g, "”")
+    .replace(/&ldquo;/g, "“")
+    .replace(/&mdash;/g, "—")
+    .replace(/&ndash;/g, "–")
+    .replace(/&copy;/g, "©")
+    .replace(/&reg;/g, "®")
+    .replace(/&trade;/g, "™")
+    .replace(/&middot;/g, "·")
     .replace(/&amp;/g, "&");
 }
 const decText = (s: string | null): string | null => (s == null ? null : decodeEntities(s));
@@ -617,6 +632,17 @@ export function buildEffective(admin: AdminState | null) {
     return v;
   });
   const videos = [...added, ...vids].sort((a, b) => Number(b.featured) - Number(a.featured));
+  /* Clean display text once, here: entity-decoded titles, emoji-free
+     descriptions (double spaces collapsed), case-deduped tags. */
+  for (const v of videos) {
+    v.title = decodeEntities(v.title);
+    if (v.seoTitle) v.seoTitle = decodeEntities(v.seoTitle);
+    if (v.description) v.description = stripEmoji(v.description);
+    if (v.seoDescription) v.seoDescription = stripEmoji(v.seoDescription);
+    v.tags = dedupeTags(v.tags.map((t) => decodeEntities(t)));
+    if (v.category) v.category = decodeEntities(v.category);
+    if (v.creator) v.creator = decodeEntities(v.creator);
+  }
 
   for (const v of videos) {
     if (v.channel) v.channel = ren(chRen, v.channel);
@@ -671,6 +697,24 @@ export function buildEffective(admin: AdminState | null) {
   const tags = tagNames.map((name) => ({ name, count: videos.filter((v) => v.tags.includes(name) || v.category.toLowerCase() === name).length }));
 
   return { videos, categories, creators, channels, tags };
+}
+
+
+/* ---- Display-text normalisation (QA sweep 2026-11-29) ----
+   Imported titles/descriptions carry source-site artefacts: literal HTML
+   entities ("Get Comfortable&hellip;"), emoji in the description template
+   ("Full Length 😎 …", 3,660 of 3,673 videos) and case-duplicate tags
+   ("asian" + "Asian"). They are normalised here, in buildEffective, so
+   every surface (cards, video page, meta, sitemap, JSON-LD) sees clean
+   text. The stored payload is untouched; the CSV import strips emoji
+   at import time too (AdminPanel) so it never recurs. */
+const EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu;
+export function stripEmoji(s: string): string {
+  return s.replace(EMOJI_RE, "").replace(/\s+/g, " ").trim();
+}
+export function dedupeTags(tags: string[]): string[] {
+  const seen = new Set<string>();
+  return tags.filter((t) => { const k = t.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 /* Junk tags stripped at import (exact matches only): single generic
@@ -749,6 +793,7 @@ export function buildSitemapXml(base: string, d: SitemapData): string {
     url("/latest-updates", today, "daily", "0.8"),
     url("/top-rated", today, "weekly", "0.7"),
     url("/longest", today, "weekly", "0.6"),
+    url("/recommended", today, "daily", "0.8"),
     url("/categories", today, "weekly", "0.8"),
     url("/models", today, "weekly", "0.8"),
     url("/channels", today, "weekly", "0.7"),
@@ -809,6 +854,7 @@ export function buildRobotsTxt(base: string): string {
   return [
     "User-agent: *",
     "Allow: /",
+    "Disallow: /api/",
     "",
     `Sitemap: ${publicUrl(base, "/sitemap.xml")}`,
     "",

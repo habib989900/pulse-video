@@ -15,9 +15,10 @@
     <!-- Apply the saved light/dark choice before first paint, so a
          light-mode visitor never flashes the dark default. -->
     <script>try { if (window.localStorage.getItem("pv-theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) { /* storage unavailable */ }</script>
-    <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
-         lives outside the space's routes and fails auth. -->
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Pulse Video | Stream Free Videos in HD</title>
     <!-- SEO baseline. The app refines every tag per view at runtime
          (dynamic title/description/OG/canonical/JSON-LD from the open
@@ -29,12 +30,17 @@
     <meta name="keywords" content="videos, streaming, hd videos, trending videos, models, channels" />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="rating" content="adult" />
+    <meta name="RATING" content="RTA-5042-1996-1400-1577-RTA" />
     <meta name="theme-color" content="#050505" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Pulse Video" />
     <meta property="og:title" content="Pulse Video" />
     <meta property="og:description" content="Watch free videos in HD — trending, latest and top rated videos, models and channels, updated daily." />
-    <meta property="og:image" content="/og-image.svg" />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:type" content="image/png" />
     <link rel="preconnect" href="https://www.freepornvideo.sex" />
     <!-- Boot-prefetch the public catalog (slim admin state) while the
          JS bundle is still downloading: the home page cannot render
@@ -48,7 +54,8 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Pulse Video" />
     <meta name="twitter:description" content="Watch free videos in HD — trending, latest and top rated videos, models and channels, updated daily." />
-    <script type="application/ld+json">
+    <meta name="twitter:image" content="/og-image.png" />
+    <script id="pv-jsonld" type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [

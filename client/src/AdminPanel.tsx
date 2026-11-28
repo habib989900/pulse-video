@@ -200,6 +200,9 @@ const TEXT_FIELDS: { key: string; label: string }[] = [
   { key: "cookieText", label: "Cookie banner text" },
   { key: "termsText", label: "Terms of use page text" },
   { key: "privacyText", label: "Privacy policy page text" },
+  { key: "contactEmail", label: "Contact email (DMCA / removal requests)" },
+  { key: "dmcaText", label: "DMCA page text" },
+  { key: "recordText", label: "2257 records page text" },
 ];
 
 const ADMIN_SECTIONS = [
@@ -625,7 +628,7 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
               <p className="mt-1 text-sm text-[var(--dim)]">These texts appear on the public site. Save and they change everywhere immediately.</p>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 {TEXT_FIELDS.map((f) => (
-                  f.key === "footerText" || f.key === "cookieText" || f.key === "termsText" || f.key === "privacyText" ? (
+                  f.key === "footerText" || f.key === "cookieText" || f.key === "termsText" || f.key === "privacyText" || f.key === "dmcaText" || f.key === "recordText" ? (
                     <div key={f.key} className="sm:col-span-2"><ATextarea label={f.label} value={st.texts[f.key] ?? ""} onChange={(v) => setSt({ ...st, texts: { ...st.texts, [f.key]: v } })} rows={2} /></div>
                   ) : (
                     <AInput key={f.key} label={f.label} value={st.texts[f.key] ?? ""} onChange={(v) => setSt({ ...st, texts: { ...st.texts, [f.key]: v } })} />

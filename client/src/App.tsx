@@ -16,16 +16,6 @@ const AdminPanel = lazy(() => import("./AdminPanel").then((m) => ({ default: m.A
 
 const FEED_TABS = ["For you", "Recommended", "Trending", "New", "Top rated", "Longest"] as const;
 const LETTERS = ["Popular", "0-9", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "#"];
-const LANGS: { code: string; name: string }[] = [
-  { code: "en", name: "English" }, { code: "es", name: "Español" }, { code: "de", name: "Deutsch" },
-  { code: "fr", name: "Français" }, { code: "pt", name: "Português" }, { code: "it", name: "Italiano" },
-  { code: "nl", name: "Nederlands" }, { code: "pl", name: "Polski" }, { code: "ru", name: "Русский" },
-  { code: "tr", name: "Türkçe" }, { code: "ja", name: "日本語" }, { code: "ko", name: "한국어" },
-  { code: "zh", name: "中文" }, { code: "ar", name: "العربية" }, { code: "hi", name: "हिन्दी" },
-  { code: "id", name: "Bahasa Indonesia" }, { code: "vi", name: "Tiếng Việt" }, { code: "th", name: "ไทย" },
-  { code: "cs", name: "Čeština" }, { code: "sv", name: "Svenska" },
-];
-const LANG_CODES = new Set(LANGS.map((l) => l.code));
 
 /* ---------------- Icons (inline SVG, Lucide-style paths) ---------------- */
 
@@ -246,9 +236,9 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Vid
       {imgState !== "ok" && (
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center px-1" aria-hidden="true">
           <span className="font-display thumb-name flex items-center justify-center font-black tracking-tight">
-            <span className="text-[var(--accent)]">PULSE</span>
+            <span className="text-[var(--accent)]">DESI</span>
             <LogoHeart size={15} />
-            <span className="text-black">VIDEO</span>
+            <span className="text-black">PORN</span>
           </span>
         </span>
       )}
@@ -258,13 +248,13 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Vid
            would error and leave the placeholder up forever. */
         <video referrerPolicy="no-referrer" src={v.thumbnailUrl} width={640} height={360} muted loop autoPlay playsInline preload="metadata" onLoadedData={() => setImgState("ok")} onError={() => setImgState("err")} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
       ) : (
-        <img src={cardThumbUrl(v.thumbnailUrl) ?? v.thumbnailUrl} alt="" width={392} height={294} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined} onLoad={() => setImgState("ok")} onError={(e) => { const full = fullThumbUrl((e.currentTarget as HTMLImageElement).src); if (full && (e.currentTarget as HTMLImageElement).src !== full) { (e.currentTarget as HTMLImageElement).src = full; return; } setImgState("err"); }} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} />
+        <img src={cardThumbUrl(v.thumbnailUrl) ?? v.thumbnailUrl} alt={v.title} width={392} height={294} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined} onLoad={() => setImgState("ok")} onError={(e) => { const full = fullThumbUrl((e.currentTarget as HTMLImageElement).src); if (full && (e.currentTarget as HTMLImageElement).src !== full) { (e.currentTarget as HTMLImageElement).src = full; return; } setImgState("err"); }} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} />
       ))}
       {(hovered || forcePreview) && preview && imgState === "ok" && (
         <video referrerPolicy="no-referrer" src={preview} muted loop autoPlay playsInline preload="auto" onCanPlay={(e) => { e.currentTarget.style.opacity = "1"; }} style={{ opacity: 0, transition: "opacity .3s" }} className="absolute inset-0 h-full w-full object-cover" aria-hidden="true" />
       )}
       {rank != null && <span className="font-display absolute left-2 top-1 text-[42px] font-black leading-none text-[var(--accent)] drop-shadow-[0_2px_6px_rgba(0,0,0,.6)]">{rank}</span>}
-      {badge && <span className="absolute left-2 top-2 rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-black tracking-wide text-white shadow">{badge}</span>}
+      {badge && <span className={`absolute left-2 rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-black tracking-wide text-white shadow ${rank != null ? "top-[54px]" : "top-2"}`}>{badge}</span>}
       {v.hd && <span className="absolute bottom-2 left-2 rounded-md bg-[#ffd600] px-2.5 py-0.5 text-[12px] font-black tracking-wide text-black shadow-md ring-1 ring-black/10">4K</span>}
       {v.duration && <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-xs font-bold text-white shadow ring-1 ring-white/20">{v.duration}</span>}
     </div>
@@ -468,6 +458,11 @@ function usePlayerFullscreen(boxRef: RefObject<HTMLDivElement | null>, videoRef?
      the viewport is portrait the box itself is rotated 90° instead
      (the caller applies the transform from `rotated`): the video
      still ends up landscape, filling the screen the app gives it.
+     Centering is fixed inset-0 + swapped dims + margin:auto — the
+     box is centered BEFORE rotation, and rotating about its center
+     keeps it centered. (The old translate(-50%,-50%) rotate(90deg)
+     translated in the rotated frame and landed the box off-screen:
+     black band above, control bar below the viewport.)
      Turning the phone sideways flips this off and the plain
      full-viewport box takes over. */
   const [portrait, setPortrait] = useState(false);
@@ -1521,7 +1516,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
   }, [nativeSrc, qMenuOpen, speedMenuOpen]);
   return (
     <>
-      <div ref={boxRef} onMouseMove={(e) => { hide.poke(); lastPointer.current = { x: e.clientX, y: e.clientY }; updateSeekHover(e.clientX, e.clientY); }} onTouchStart={hide.poke} className={`pv-darkzone pv-fs relative overflow-hidden bg-black ${expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full" : theater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={expanded ? (rotated ? { width: "100dvh", height: "100dvw", left: "50%", top: "50%", transform: "translate(-50%, -50%) rotate(90deg)" } : undefined) : theater ? { aspectRatio: "16/9", width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9" }}>
+      <div ref={boxRef} onMouseMove={(e) => { hide.poke(); lastPointer.current = { x: e.clientX, y: e.clientY }; updateSeekHover(e.clientX, e.clientY); }} onTouchStart={hide.poke} className={`pv-darkzone pv-fs relative overflow-hidden bg-black ${expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full" : theater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={expanded ? (rotated ? { width: "100dvh", height: "100dvw", margin: "auto", transform: "rotate(90deg)" } : undefined) : theater ? { aspectRatio: "16/9", width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9" }}>
         {nativeSrc ? (
           <>
             <video key={`${nativeSrc}:${pinned?.nonce ?? 0}`} ref={videoRef} referrerPolicy="no-referrer" src={useHlsJs ? undefined : nativeSrc} playsInline preload="auto" poster={posterUrl} onClick={(e) => tap.handleTap(e.clientX, e.currentTarget.getBoundingClientRect())} onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => { setPlaying(false); setWaiting(false); }} onEnded={() => { setPlaying(false); setWaiting(false); }} onWaiting={() => setWaiting(true)} onPlaying={() => { setPlaying(true); setWaiting(false); autoCyclesRef.current = 0; window.clearTimeout(giveupTimer.current); }} onCanPlay={() => { const el = videoRef.current; if (el && !el.paused) setWaiting(false); }} onProgress={updateBuffered} onTimeUpdate={() => { const el = videoRef.current; if (el) setCurTime(el.currentTime || 0); updateBuffered(); }} onDurationChange={() => { const el = videoRef.current; if (el && Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration); }} onError={onVideoError} onLoadedMetadata={onLoadedMetadata} className="absolute inset-0 h-full w-full" aria-label={v.title} />
@@ -1558,7 +1553,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
             <div className={`absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 text-white transition-opacity duration-300 ${hide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}>
               <div className="flex items-center gap-3 [&_button]:transition [&_button]:active:scale-90">
                 <button type="button" aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} className="p-1"><Icon n={playing ? "pause" : "play"} size={20} /></button>
-                <span className="text-sm font-medium tabular-nums">{fmtDur(Math.floor(curTime))} / {fmtDur(Math.floor(duration))}</span>
+                <span className="text-sm font-medium tabular-nums">{fmtDur(Math.floor(curTime))} / {fmtDur(Math.floor(duration > 0 ? duration : v.durationSec))}</span>
                 <span className="ml-auto flex items-center gap-1">
                   <button type="button" aria-label={muted ? "Unmute" : "Mute"} onClick={() => setMuted(!muted)} className="p-1.5"><Icon n={muted || volume === 0 ? "mute" : "volume"} size={20} /></button>
                   <input aria-label="Volume" type="range" min={0} max={100} value={muted ? 0 : volume} onChange={(e) => { setVolume(Number(e.target.value)); setMuted(false); }} className="hidden w-16 accent-[var(--accent)] sm:block" />
@@ -1681,7 +1676,7 @@ function Avatar({ name, g, size = 112, photo }: { name: string; g: [string, stri
   );
 }
 
-function Pagination({ page, total, onChange, nextLabel = "Next" }: { page: number; total: number; onChange: (p: number) => void; nextLabel?: string }) {
+function Pagination({ page, total, onChange, nextLabel = "Next", hideNext = false }: { page: number; total: number; onChange: (p: number) => void; nextLabel?: string; hideNext?: boolean }) {
   if (total <= 1) return null;
   const nums: (number | "…")[] = [];
   const win = [1, page - 1, page, page + 1, total].filter((v, i, a) => v >= 1 && v <= total && a.indexOf(v) === i).sort((a, b) => a - b);
@@ -1693,7 +1688,7 @@ function Pagination({ page, total, onChange, nextLabel = "Next" }: { page: numbe
       ) : (
         <button key={p} type="button" aria-label={`Page ${p}`} aria-current={page === p ? "page" : undefined} onClick={() => onChange(p)} className={`h-10 min-w-10 rounded-xl px-2 text-sm font-bold transition active:scale-95 ${page === p ? "bg-white text-black" : "bg-[var(--surface2)] text-white"}`}>{p}</button>
       ))}
-      <button type="button" aria-label="Next page" disabled={page >= total} onClick={() => onChange(Math.min(total, page + 1))} className="h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40">{nextLabel}</button>
+      {!hideNext && <button type="button" aria-label="Next page" disabled={page >= total} onClick={() => onChange(Math.min(total, page + 1))} className="h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40">{nextLabel}</button>}
     </nav>
   );
 }
@@ -1766,8 +1761,10 @@ export function App() {
      4 px threshold flipped on every tiny scroll jitter (momentum,
      bounce, touch noise), so the menu popped up again and again
      while scrolling. Now a direction must be sustained — 12 px down
-     to hide, 48 px up to show — and the accumulator resets when the
-     direction flips, so small wobbles never toggle anything. */
+     to hide, 20 px up to show — and the accumulator resets when the
+     direction flips, so small wobbles never toggle anything. The
+     bars also force-show near the top and near the page bottom
+     (the footer needs its navigation). */
   const scrollDirRef = useRef<"up" | "down" | null>(null);
   const scrollAccumRef = useRef(0);
   useEffect(() => {
@@ -1782,6 +1779,10 @@ export function App() {
          auto-navigation to the results page, so the chrome never hid.) */
       if (drawer || document.activeElement === searchInputRef.current) { setHidden(false); return; }
       if (y <= 0) { setHidden(false); scrollDirRef.current = null; scrollAccumRef.current = 0; return; }
+      /* Near the very top, or near the page bottom (footer), the
+         navigation must be visible — never leave the user stranded
+         without the header or the tab bar. */
+      if (y < 80 || window.innerHeight + y >= document.documentElement.scrollHeight - 80) { setHidden(false); scrollDirRef.current = null; scrollAccumRef.current = 0; return; }
       const dy = y - last;
       if (dy === 0) return;
       const dir = dy > 0 ? "down" : "up";
@@ -1789,7 +1790,7 @@ export function App() {
       scrollAccumRef.current += Math.abs(dy);
       if (dir === "down") {
         if (scrollAccumRef.current > 12 && y > 120) setHidden(true);
-      } else if (scrollAccumRef.current > 48) {
+      } else if (scrollAccumRef.current > 20) {
         setHidden(false);
       }
     };
@@ -1807,7 +1808,8 @@ export function App() {
   const [chip, setChip] = useState("All");
   const [letter, setLetter] = useState("Popular");
   const [modelPage, setModelPage] = useState(1);
-  const [showAll, setShowAll] = useState(false);
+  const [channelQuery, setChannelQuery] = useState("");
+  const [latestCount, setLatestCount] = useState(5);
   const [current, setCurrent] = useState<Video | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -1825,7 +1827,6 @@ export function App() {
   const artSeekBtnRef = useRef<HTMLButtonElement | null>(null);
   const artLastPointer = useRef<{ x: number; y: number } | null>(null);
   const [notice, setNotice] = useState("");
-  const [signedIn, setSignedIn] = useState(false);
   const [autoplay, setAutoplay] = useState(true);
   const [cookieChoice, setCookieChoice] = useState<string | null>(() => { try { return window.localStorage.getItem("pv-cookie"); } catch { return null; } });
   /* Light/dark theme: dark is the default; the choice persists in
@@ -1850,7 +1851,6 @@ export function App() {
   const [draftFilters, setDraftFilters] = useState<Filters>(NO_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<Filters>(NO_FILTERS);
   const [listPage, setListPage] = useState(1);
-  const [bioOpen, setBioOpen] = useState(false);
   useEffect(() => { setListPeriod("all"); }, [listing]);
   const [searchDraft, setSearchDraft] = useState("");
   const [notFound, setNotFound] = useState(false);
@@ -1860,10 +1860,9 @@ export function App() {
      spinner instead of a 404 — the old behaviour flashed "Page not
      found" for ~15–20 s on cold starts before the re-resolve landed. */
   const [routePending, setRoutePending] = useState(false);
-  const [authView, setAuthView] = useState<"login" | "signup" | null>(null);
   const [historyView, setHistoryView] = useState(false);
   const [adminView, setAdminView] = useState(false);
-  const [legalView, setLegalView] = useState<"terms" | "privacy" | null>(null);
+  const [legalView, setLegalView] = useState<"terms" | "privacy" | "dmca" | "2257" | null>(null);
   const [fileView, setFileView] = useState<"sitemap" | "robots" | null>(null);
   const [adminMountKey, setAdminMountKey] = useState(0);
   /* Admin session token: issued by the server (verifyAdminCode) when
@@ -1879,9 +1878,6 @@ export function App() {
     setAdminTokenState(t);
     try { if (t) window.sessionStorage.setItem("pv-admin-token", t); else window.sessionStorage.removeItem("pv-admin-token"); } catch { /* storage unavailable */ }
   };
-  const [ageOk, setAgeOk] = useState(false);
-  const [lang, setLang] = useState("en");
-  const [langOpen, setLangOpen] = useState(false);
   const playerRef = useRef<HTMLDivElement>(null);
   const artFs = usePlayerFullscreen(playerRef);
   /* Catalog player controls auto-hide: same 3s rule as the native
@@ -1920,7 +1916,7 @@ export function App() {
   const loadTimer = useRef<number | undefined>(undefined);
   const searchTimer = useRef<number | undefined>(undefined);
 
-  const stateQ = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}), staleTime: 5 * 60_000, refetchOnWindowFocus: false });
+  const stateQ = useQuery({ queryKey: ["state"], queryFn: () => api.getState(), staleTime: 5 * 60_000, refetchOnWindowFocus: false });
 
   /* Admin-managed content: the saved admin state merged over the built-in
      catalog. These local names shadow the module-level catalog constants
@@ -2076,7 +2072,7 @@ export function App() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["state"] }),
   });
   const clearHist = useMutation({
-    mutationFn: async () => await api.clearHistory({ token: adminTokenRef.current ?? "" }),
+    mutationFn: async () => await api.clearHistory(),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["state"] }),
   });
   const saveAdmin = useMutation({
@@ -2167,13 +2163,23 @@ export function App() {
     setNavLoading(true);
     window.clearTimeout(loadTimer.current);
     loadTimer.current = window.setTimeout(() => setNavLoading(false), 450);
-    const hash = lang !== "en" ? `#/${lang}${path}` : `#${path}`;
+    const hash = `#${path}`;
     if (window.location.hash !== hash) window.location.hash = hash;
     /* The hash change renders the new view a beat later — land on its top. */
     requestAnimationFrame(() => scrollTopInstant());
     window.setTimeout(() => scrollTopInstant(), 60);
   };
-  const resetViews = () => { setNotFound(false); setRoutePending(false); setAuthView(null); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); };
+  const resetViews = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); };
+  /* Pagination navigation: rewrite only the ?page= of the current hash
+     (route untouched). Page 1 omits the param. The
+     hashchange listener runs applyHash, which sets listPage. */
+  const goPage = (p: number) => {
+    const h = window.location.hash.replace(/[?&]page=\d+/g, "").replace(/[?&]$/, "");
+    const next = p > 1 ? `${h}${h.includes("?") ? "&" : "?"}page=${p}` : h;
+    if (next === window.location.hash) return;
+    forwardNav.current = true;
+    window.location.hash = next;
+  };
   const openVideo = (v: Video) => {
     resetViews();
     setCurrent(v);
@@ -2221,20 +2227,6 @@ export function App() {
      a single tap still toggles play (held ~300ms so the second tap
      can win). The center button keeps its instant resume. */
   const artTap = useTapSeek(seekArtBy, startPlayback);
-  const switchLang = (code: string) => {
-    setLang(code);
-    setLangOpen(false);
-    const raw = window.location.hash.replace(/^#\/?/, "");
-    const segs = raw.split("/").filter((s) => s.length > 0);
-    if (segs[0] && LANG_CODES.has(segs[0])) segs.shift();
-    const path = "/" + segs.join("/");
-    setNavLoading(true);
-    window.clearTimeout(loadTimer.current);
-    loadTimer.current = window.setTimeout(() => setNavLoading(false), 450);
-    forwardNav.current = true;
-    window.location.hash = code === "en" ? `#${path}` : `#/${code}${path}`;
-    flash(`Language set to ${LANGS.find((l) => l.code === code)?.name ?? code} — some pages stay in English`);
-  };
   const goTab = (t: Tab) => {
     setPlaying(false);
     resetViews();
@@ -2260,9 +2252,8 @@ export function App() {
     nav(route);
     scrollTopInstant();
   };
-  const openAuth = (v: "login" | "signup") => { resetViews(); setAuthView(v); setDrawer(false); setAgeOk(false); nav(v === "login" ? "/login" : "/signup"); scrollTopInstant(); };
   const openHistory = () => { resetViews(); setHistoryView(true); setCurrent(null); setListing(null); setDrawer(false); nav("/history"); scrollTopInstant(); };
-  const openLegal = (v: "terms" | "privacy") => { resetViews(); setLegalView(v); setCurrent(null); setListing(null); setTab("home"); setDrawer(false); nav(v === "terms" ? "/terms" : "/privacy"); scrollTopInstant(); };
+  const openLegal = (v: "terms" | "privacy" | "dmca" | "2257") => { resetViews(); setLegalView(v); setCurrent(null); setListing(null); setTab("home"); setDrawer(false); nav(v === "terms" ? "/terms" : v === "privacy" ? "/privacy" : v === "dmca" ? "/dmca" : "/2257"); scrollTopInstant(); };
 
   /* The admin panel's only door: typing the admin code into the site's
      search box. The code lives only on the server — the client sends
@@ -2273,7 +2264,7 @@ export function App() {
      #/panel hash (handled in applyHash below) merely restores a panel
      whose token this browser already holds — the route alone opens
      nothing and changes nothing. */
-  const showAdmin = () => { setAdminView(true); setNotFound(false); setAuthView(null); setHistoryView(false); setCurrent(null); setListing(null); setAdminMountKey((k) => k + 1); };
+  const showAdmin = () => { setAdminView(true); setNotFound(false); setHistoryView(false); setCurrent(null); setListing(null); setAdminMountKey((k) => k + 1); };
   const goAdmin = () => {
     showAdmin();
     if (window.location.hash !== "#/panel") { forwardNav.current = true; window.location.hash = "#/panel"; }
@@ -2290,12 +2281,20 @@ export function App() {
   const titleCase = (s: string) => s.split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
   const applyHash = () => {
     let raw = window.location.hash.replace(/^#\/?/, "");
-    const segs = raw.split("/").filter((s) => s.length > 0);
-    if (segs[0] && LANG_CODES.has(segs[0]) && segs[0] !== "en") { setLang(segs[0]); segs.shift(); raw = segs.join("/"); }
+    /* Pagination lives in the URL (?page=N) so a page is a real route:
+       Back works, pages are shareable, and listPage can never be lost
+       to a state reset — the router sets it on every hash change. */
+    const pageM = raw.match(/[?&]page=(\d+)/);
+    const hashPage = pageM ? Math.max(1, parseInt(pageM[1] ?? "1", 10)) : 1;
+    raw = raw.replace(/[?&]page=\d+/g, "").replace(/[?&]$/, "");
+    setListPage(hashPage);
     const [head = "", ...rest] = raw.split("/");
     const slug = decodeURIComponent(rest.join("/") || "");
+    /* The header search box must not keep an old query after leaving
+       the search results (it stayed filled on every other page). */
+    if (head !== "search") setSearchDraft("");
     const fromSlug = (s: string) => titleCase(s.replace(/-/g, " "));
-    const clear = () => { setNotFound(false); setRoutePending(false); setAuthView(null); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); setCurrent(null); setListing(null); setTab("home"); };
+    const clear = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); setCurrent(null); setListing(null); setTab("home"); };
     /* A lookup that misses may only mean the admin catalog has not
        loaded yet (imported videos/categories/models/tags live there,
        not in the built-in catalog). While it is still loading, wait
@@ -2320,11 +2319,13 @@ export function App() {
       return;
     }
     if (head === "") { clear(); setListing(null); setCurrent(null); setTab("home"); setFeed("For you"); return; }
-    if (head === "login" || head === "signup") { clear(); setAuthView(head); setCurrent(null); setListing(null); return; }
+    /* No accounts on this site (owner's rule: everything plays free,
+       no sign-in) — the old auth routes are plain 404s. */
+    if (head === "login" || head === "signup") { clear(); setNotFound(true); setCurrent(null); setListing(null); return; }
     /* Premium/membership is gone (owner's rule: everything plays
        free) — the old route is a plain 404 like any unknown page. */
     if (head === "membership") { clear(); setNotFound(true); setCurrent(null); setListing(null); return; }
-    if (head === "terms" || head === "privacy") { clear(); setLegalView(head); return; }
+    if (head === "terms" || head === "privacy" || head === "dmca" || head === "2257") { clear(); setLegalView(head); return; }
     if (head === "history") { clear(); setHistoryView(true); setCurrent(null); setListing(null); return; }
     if (head === "categories" && !slug) { clear(); setTab("categories"); setListing(null); setCurrent(null); return; }
     if (head === "categories" && slug) { clear(); const c = effRef.current.categories.find((x) => slugify(x.name) === slug); if (c) { setListing({ kind: "category", name: c.name }); setCurrent(null); setTab("home"); } else miss(); return; }
@@ -2538,8 +2539,8 @@ export function App() {
        video's category, or one of its tags), so a chip never lands on
        an empty section while its listing page has videos. */
     const base = chip === "All" ? newest : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase()));
-    return showAll ? base : base.slice(0, 5);
-  }, [newest, chip, showAll]);
+    return base.slice(0, latestCount);
+  }, [newest, chip, latestCount]);
   /* Home category chips: the categories that actually have videos,
      busiest first — the built-in list's first entries are dead ends
      whenever the real catalog lives in other categories. Falls back
@@ -2731,12 +2732,20 @@ export function App() {
 
   useEffect(() => {
     if (listing) setSortBy(defaultSortFor(listing));
-    setHideWatched(false); setFiltersOpen(false); setDraftFilters(NO_FILTERS); setAppliedFilters(NO_FILTERS); setListPage(1); setBioOpen(false);
+    setHideWatched(false); setFiltersOpen(false); setDraftFilters(NO_FILTERS); setAppliedFilters(NO_FILTERS);
     if (listing?.kind === "search") setSearchDraft(listing.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listing?.kind, listing?.name]);
 
-  const viewKey = adminView ? "admin" : legalView ? `legal:${legalView}` : notFound ? "404" : authView ? `auth:${authView}` : historyView ? "history" : current ? `video:${current.id}` : listing ? `list:${listing.kind}:${listing.name}:${listPage}` : `tab:${tab}`;
+  const viewKey = adminView ? "admin" : legalView ? `legal:${legalView}` : notFound ? "404" : historyView ? "history" : current ? `video:${current.id}` : listing ? `list:${listing.kind}:${listing.name}:${listPage}` : `tab:${tab}`;
+  /* Scroll lock while the menu drawer is open: without it, scrolling
+     inside the drawer first scrolled the page behind it. */
+  useEffect(() => {
+    if (!drawer) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, [drawer]);
   useEffect(() => {
     const onScroll = () => scrollMem.current.set(viewKey, readScroll());
     const sc = getScroller();
@@ -2764,12 +2773,10 @@ export function App() {
     const brand = texts.siteName || "Pulse Video";
     document.title =
       adminView ? `Admin Panel | ${brand}` :
-      legalView ? `${legalView === "terms" ? "Terms of Use" : "Privacy Policy"} — ${brand}` :
+      legalView ? `${legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : "2257 Records"} — ${brand}` :
       routePending ? `Loading… — ${brand}` :
       notFound ? `Page not found — ${brand}` :
-      authView === "login" ? "Log in - pulsevideo" :
-      authView === "signup" ? "Create your account - pulsevideo" :
-      historyView ? "History - pulsevideo" :
+      historyView ? `History | ${brand}` :
       current ? (current.seoTitle || `${current.title} | ${brand}`) :
       listing ? (listing.kind === "feed"
         ? `${listing.name === "Trending" ? "Top Trending Videos" : listing.name === "Top rated" ? "Top Rated Collection" : listing.name === "New" ? "Just Added Videos" : listing.name === "Recommended" ? "Recommended Videos" : "Longest Videos"} | ${brand}`
@@ -2783,10 +2790,10 @@ export function App() {
       tab === "home" ? (seo.siteTitle || `${brand} | Stream Free Videos in HD`) :
       tab === "categories" ? `Explore Video Categories | ${brand}` :
       tab === "tags" ? `Browse Tags A–Z | ${brand}` :
-      tab === "creators" ? `Models Having Most Videos | ${brand}` :
+      tab === "creators" ? `Models with the Most Videos | ${brand}` :
       tab === "channels" ? `Top Rated Channels | ${brand}` :
       `Your Library | ${brand}`;
-  }, [current, listing, tab, notFound, routePending, authView, historyView, adminView, fileView, legalView, texts.siteName, seo.siteTitle]);
+  }, [current, listing, tab, notFound, routePending, historyView, adminView, fileView, legalView, texts.siteName, seo.siteTitle]);
 
   /* Dynamic SEO: every view gets its own meta description, Open Graph
      and Twitter cards, canonical URL, robots directive and JSON-LD
@@ -2806,21 +2813,24 @@ export function App() {
     };
     const feedRoutes: Record<string, string> = { Trending: "/most-popular", "Top rated": "/top-rated", New: "/latest-updates", Longest: "/longest", Recommended: "/recommended" };
     const route =
-      legalView ? (legalView === "terms" ? "/terms" : "/privacy") :
+      legalView ? (legalView === "terms" ? "/terms" : legalView === "privacy" ? "/privacy" : legalView === "dmca" ? "/dmca" : "/2257") :
       adminView ? "/panel" :
-      authView ? `/${authView}` :
       historyView ? "/history" :
       fileView ? (fileView === "sitemap" ? "/sitemap.xml" : "/robots.txt") :
       current ? `/video/${current.id}` :
       listing ? (listing.kind === "feed" ? (feedRoutes[listing.name] ?? "/") : listing.kind === "category" ? `/categories/${slugify(listing.name)}` : listing.kind === "creator" ? `/models/${slugify(listing.name)}` : listing.kind === "channel" ? `/channels/${slugify(listing.name)}` : listing.kind === "search" ? `/search/${slugify(listing.name)}` : `/tag/${slugify(listing.name)}`) :
       tab === "home" ? "/" : tab === "creators" ? "/models" : `/${tab}`;
     const origin = window.location.origin && window.location.origin !== "null" ? window.location.origin : "";
-    const base = origin ? `${origin}${window.location.pathname}` : "";
+    /* Canonical/OG/JSON-LD base is the origin ONLY: the pathname already
+       holds the route on a direct path-URL load (/video/<id>), and
+       joining it again doubled every canonical (.../video/<id>/video/<id>).
+       publicUrl() appends the route itself. */
+    const base = origin;
     /* Canonical/OG/JSON-LD URLs use the same fragment-free path form
        as the sitemap: a "#" URL is stripped by crawlers and would
        point every page's canonical at the home page. */
     const pageUrl = publicUrl(base, route);
-    const noindex = adminView || !!authView || historyView || notFound || routePending || !!fileView || tab === "profile" || listing?.kind === "search";
+    const noindex = adminView || historyView || notFound || routePending || !!fileView || tab === "profile" || listing?.kind === "search";
 
     let desc = seo.metaDescription;
     if (current) {
@@ -2835,7 +2845,7 @@ export function App() {
         listing.kind === "tag" ? `Videos tagged "${listing.name}" — ${n} free videos in HD on ${brand}.` :
         listing.kind === "search" ? `Search results for "${listing.name}" on ${brand}.` :
         `${listing.name} videos — watch free videos in HD on ${brand}, updated daily.`;
-    } else if (!notFound && !adminView && !authView && !historyView) {
+    } else if (!notFound && !adminView && !historyView) {
       if (tab === "categories") desc = `Browse all video categories on ${brand} — ${CATEGORIES.length} categories of free HD videos.`;
       else if (tab === "tags") desc = `Browse videos by tag on ${brand} — ${TAGS.length} tags from A to Z.`;
       else if (tab === "creators") desc = `Models on ${brand} — ${CREATORS.length} models with free HD videos.`;
@@ -2843,6 +2853,9 @@ export function App() {
       else if (tab === "profile") desc = `Your library on ${brand} — your liked, saved and followed videos.`;
     }
 
+    /* Meta descriptions are capped at ~160 chars (Google truncates longer
+       ones); the full text still feeds the JSON-LD description below. */
+    const metaDesc = desc.length > 160 ? `${desc.slice(0, 157).trimEnd()}…` : desc;
     const ogTitle = current ? (current.seoTitle || current.title) : (seo.ogTitle || document.title);
     const ogDesc = current ? desc : (seo.ogDescription || desc);
     /* A video-file thumbnail (preview.mp4) is not a share image —
@@ -2850,8 +2863,8 @@ export function App() {
        the JSON-LD thumbnail list rather than pointing them at a movie. */
     /* No video image: fall back to the branded share image, so the
        static og:image in index.html survives this effect's rewrite. */
-    const ogImage = current?.thumbnailUrl && !isVideoFileUrl(current.thumbnailUrl) ? current.thumbnailUrl : "/og-image.svg";
-    setMeta("name", "description", desc);
+    const ogImage = current?.thumbnailUrl && !isVideoFileUrl(current.thumbnailUrl) ? current.thumbnailUrl : "/og-image.png";
+    setMeta("name", "description", metaDesc);
     setMeta("name", "keywords", seo.metaKeywords);
     setMeta("name", "robots", noindex ? "noindex, nofollow" : "index, follow, max-image-preview:large");
     setMeta("property", "og:type", current ? "video.other" : "website");
@@ -2922,7 +2935,7 @@ export function App() {
           { "@type": "ListItem", position: 2, name: listing.name, item: pageUrl },
         ],
       });
-    } else if (!notFound && !adminView && !authView && !historyView && !fileView && tab === "home") {
+    } else if (!notFound && !adminView && !historyView && !fileView && tab === "home") {
       graph.push({
         "@type": "WebSite",
         name: brand,
@@ -2939,9 +2952,9 @@ export function App() {
       script.remove();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, listing, tab, notFound, routePending, authView, historyView, adminView, fileView, legalView, seo, texts.siteName, eff]);
+  }, [current, listing, tab, notFound, routePending, historyView, adminView, fileView, legalView, seo, texts.siteName, eff]);
 
-  const navActive: Tab = current ? "home" : listing ? (listing.kind === "tag" ? "tags" : listing.kind === "search" ? "tags" : listing.kind === "creator" ? "creators" : listing.kind === "category" || listing.kind === "channel" ? "categories" : "home") : historyView || authView ? "profile" : tab === "channels" ? "categories" : tab;
+  const navActive: Tab = current ? "home" : listing ? (listing.kind === "tag" ? "tags" : listing.kind === "search" ? "tags" : listing.kind === "creator" ? "creators" : listing.kind === "category" || listing.kind === "channel" ? "categories" : "home") : historyView ? "profile" : tab === "channels" ? "categories" : tab;
 
   useEffect(() => {
     if (!current || !autoplay || progress < 100) return;
@@ -3026,36 +3039,6 @@ export function App() {
           otherTabOpen={otherTabOpen}
         />
         </Suspense>
-      ) : authView ? (
-        /* ===== LOGIN / SIGNUP ===== */
-        <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 pb-16 pt-5">
-          <button type="button" aria-label="Pulse Video home" onClick={() => goTab("home")} className="flex items-center self-start">
-            <LogoText text={texts.logoText ?? "PULSE VIDEO"} />
-          </button>
-          <form className="mt-10 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6" onSubmit={(e) => { e.preventDefault(); if (authView === "signup" && !ageOk) { flash("Please confirm you are 18 or older"); return; } setSignedIn(true); flash(authView === "signup" ? "Account created — welcome to Pulse Video" : "Welcome back, Guest viewer"); goTab("home"); }}>
-            <h1 className="font-display text-lg font-black text-white sm:text-xl">{authView === "login" ? "Log in" : "Create your account"}</h1>
-            <label className="block text-sm font-semibold text-zinc-200">{authView === "login" ? "Email or username" : "Email"}
-              <input required type={authView === "login" ? "text" : "email"} autoComplete={authView === "login" ? "username" : "email"} className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-3 text-white focus:border-[var(--accent)] focus:outline-none" />
-            </label>
-            {authView === "signup" && (
-              <label className="mt-4 block text-sm font-semibold text-zinc-200">Username
-                <input required type="text" autoComplete="username" className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-3 text-white focus:border-[var(--accent)] focus:outline-none" />
-              </label>
-            )}
-            <label className="mt-4 block text-sm font-semibold text-zinc-200">Password
-              <input required type="password" autoComplete={authView === "login" ? "current-password" : "new-password"} className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-3 text-white focus:border-[var(--accent)] focus:outline-none" />
-            </label>
-            {authView === "signup" && (
-              <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-sm text-zinc-200">
-                <input type="checkbox" checked={ageOk} onChange={(e) => setAgeOk(e.target.checked)} className="h-5 w-5 accent-[var(--accent)]" /> I am 18 or older
-              </label>
-            )}
-            <button type="submit" className="mt-6 w-full rounded-full bg-[var(--accent)] py-3.5 font-display text-sm font-black text-white">{authView === "login" ? "Log in" : "Sign up"}</button>
-            <p className="mt-4 text-center text-sm text-[var(--dim)]">
-              {authView === "login" ? <>No account yet? <button type="button" onClick={() => openAuth("signup")} className="font-bold text-[var(--accent)]">Sign up</button></> : <>Already have an account? <button type="button" onClick={() => openAuth("login")} className="font-bold text-[var(--accent)]">Log in</button></>}
-            </p>
-          </form>
-        </div>
       ) : (
       <>
       {/* ===== Header ===== */}
@@ -3081,21 +3064,6 @@ export function App() {
             <button type="button" aria-label={searchOpen ? "Close search" : "Search"} aria-expanded={searchOpen} onClick={() => { if (searchOpen) { setQuery(""); setSuggOpen(false); } setSearchOpen(!searchOpen); }} className="p-1.5 text-white transition active:scale-90 md:hidden"><Icon n="search" size={21} tone="accent" /></button>
             <button type="button" aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} aria-pressed={theme === "light"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="p-1.5 text-white transition active:scale-90"><Icon n={theme === "dark" ? "sun" : "moon"} size={21} tone="accent" /></button>
             <button type="button" aria-label="Watch history" onClick={openHistory} className="p-1.5 text-white transition active:scale-90"><Icon n="history" tone="accent" /></button>
-            <div className="relative">
-              <button type="button" aria-label={`Language: ${LANGS.find((l) => l.code === lang)?.name ?? "English"}`} aria-expanded={langOpen} onClick={() => setLangOpen(!langOpen)} className="flex items-center gap-1 p-1.5 font-semibold text-white transition active:scale-95"><Icon n="globe" size={19} tone="accent" /> {lang.toUpperCase()} <Icon n="chevD" size={15} tone="accent" /></button>
-              {langOpen && (
-                <div className="absolute right-0 top-full z-50 mt-1 grid max-h-80 w-64 grid-cols-2 gap-0.5 overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl" role="menu" aria-label="Choose language">
-                  {LANGS.map((l) => (
-                    <button key={l.code} type="button" role="menuitem" onClick={() => switchLang(l.code)} className={`rounded-lg px-3 py-2 text-left text-sm ${l.code === lang ? "font-bold text-[var(--accent)]" : "text-zinc-200"}`}>
-                      <span className="mr-1.5 rounded bg-[var(--surface2)] px-1.5 py-0.5 text-[11px] font-black uppercase">{l.code}</span>{l.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            {signedIn
-              ? <button type="button" onClick={() => { setSignedIn(false); flash("Signed out — see you soon"); }} className="hidden p-1.5 font-semibold text-white transition active:scale-95 md:block">Log out</button>
-              : <button type="button" onClick={() => openAuth("login")} className="hidden p-1.5 font-semibold text-white transition active:scale-95 md:block">Log in</button>}
             <button type="button" aria-label="Your profile" onClick={() => goTab("profile")} className="p-1.5 text-white transition active:scale-90"><Icon n="user" tone="accent" /></button>
           </div>
         </div>
@@ -3153,11 +3121,6 @@ export function App() {
             )}
           </label>
         </div>
-        <div className="no-scrollbar flex items-center gap-6 overflow-x-auto border-t border-[var(--border)] px-4 py-2.5 text-[13px] font-bold tracking-wide md:justify-center">
-          <button type="button" onClick={() => flash("Partner link — opens off-site in the full version")} className="flex shrink-0 items-center gap-1.5 text-amber-400"><Icon n="crown" size={16} tone="gold" /> FAPHOUSE</button>
-          <button type="button" onClick={() => flash("Partner link — opens off-site in the full version")} className="shrink-0 text-white">BRA<span className="text-amber-400">ZZ</span>ERS</button>
-          <button type="button" onClick={() => flash("Partner link — opens off-site in the full version")} className="flex shrink-0 items-center gap-1.5 text-white"><Icon n="cat" size={16} className="text-purple-400" /> PORN LYNX</button>
-        </div>
       </header>
 
       <main id="main" className="mx-auto max-w-6xl px-4 pb-32">
@@ -3202,12 +3165,16 @@ export function App() {
 
         {/* ===== TERMS / PRIVACY (real pages from the admin Site Text) ===== */}
         {!notFound && legalView && (
-          <section className="pt-5" aria-label={legalView === "terms" ? "Terms of use" : "Privacy policy"}>
-            <h1 className="font-display text-xl font-black text-white sm:text-2xl">{legalView === "terms" ? "Terms of Use" : "Privacy Policy"}</h1>
+          <section className="pt-5" aria-label={legalView === "terms" ? "Terms of use" : legalView === "privacy" ? "Privacy policy" : legalView === "dmca" ? "DMCA takedown" : "2257 records"}>
+            <h1 className="font-display text-xl font-black text-white sm:text-2xl">{legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : "2257 Records"}</h1>
             <div className="mt-4 max-w-2xl space-y-4">
               {(() => {
-                const raw = (legalView === "terms" ? texts.termsText : texts.privacyText) || "This page has not been written yet.";
-                return raw.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p, i) => (
+                /* {contactEmail} in the page text is replaced with the
+                   contact email from Admin → Site Text (or "the site
+                   owner" until the owner sets one). */
+                const raw = (legalView === "terms" ? texts.termsText : legalView === "privacy" ? texts.privacyText : legalView === "dmca" ? texts.dmcaText : texts.recordText) || "This page has not been written yet.";
+                const withEmail = raw.replaceAll("{contactEmail}", texts.contactEmail || "the site owner");
+                return withEmail.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p, i) => (
                   <p key={i} className="text-sm leading-relaxed text-zinc-200">{p}</p>
                 ));
               })()}
@@ -3243,16 +3210,14 @@ export function App() {
         {!notFound && historyView && (
           <section className="pt-5" aria-label="History">
             <h1 className="font-display text-xl font-black text-white sm:text-2xl">History</h1>
-            <p className="mt-1 text-sm text-[var(--dim)]">Videos you watched on this device. {!signedIn && <button type="button" onClick={() => openAuth("login")} className="font-semibold text-[var(--accent)]">Log in to keep them on all your devices.</button>}</p>
+            <p className="mt-1 text-sm text-[var(--dim)]">Videos you watched on this device.</p>
             {history.length === 0 ? (
               <p className="py-12 text-center text-sm text-zinc-300">Nothing watched yet. Videos you watch on this device appear here.</p>
             ) : (
               <>
-                {adminToken && (
-                  <div className="mt-3 text-right">
-                    <button type="button" onClick={() => clearHist.mutate()} className="inline-flex items-center gap-1 py-1 text-sm text-[var(--dim)]"><Icon n="trash" size={15} tone="accent" /> Clear history</button>
-                  </div>
-                )}
+                <div className="mt-3 text-right">
+                  <button type="button" onClick={() => clearHist.mutate()} className="inline-flex items-center gap-1 py-1 text-sm text-[var(--dim)]"><Icon n="trash" size={15} tone="accent" /> Clear history</button>
+                </div>
                 <div className="mt-2 mx-auto flex w-full max-w-[760px] flex-col gap-6">
                   {history.slice(0, 200).map((id) => { const v = byId(id); return v ? <VideoCard key={id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} /> : null; })}
                 </div>
@@ -3271,12 +3236,12 @@ export function App() {
               <span aria-hidden="true">/</span>
               <span className="line-clamp-1 max-w-[55%] text-zinc-300">{current.title}</span>
             </nav>
-            <button type="button" onClick={() => flash(`More from ${current.creator} is waiting in Up next below`)} className="block w-full rounded-xl bg-[var(--surface)] px-3 py-2.5 text-left text-sm"><span className="font-display mr-2 font-black text-[var(--accent)]">WATCH MORE</span><span className="text-zinc-200">Click here for more exclusive content</span></button>
+            <button type="button" onClick={() => flash(`More from ${current.creator} is waiting in Up next below`)} className="block w-full rounded-xl bg-[var(--surface)] px-3 py-2.5 text-left text-sm"><span className="font-display mr-2 font-black text-[var(--accent)]">WATCH MORE</span>{" "}<span className="text-zinc-200">Click here for more exclusive content</span></button>
             <AdSlot ad={ads.videoTop} label="Video page top ad" />
             {current.embedUrl ? (
               <EmbedPlayer v={current} preroll={ads.preroll} pauseBanner={ads.pauseBanner} />
             ) : (
-            <div ref={playerRef} onMouseMove={(e) => { artHide.poke(); artLastPointer.current = { x: e.clientX, y: e.clientY }; updateArtSeekHover(e.clientX, e.clientY); }} onTouchStart={artHide.poke} className={`pv-darkzone pv-fs relative overflow-hidden ${artFs.expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full bg-black" : artTheater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={artFs.expanded ? (artFs.rotated ? { width: "100dvh", height: "100dvw", left: "50%", top: "50%", transform: "translate(-50%, -50%) rotate(90deg)", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` } : { background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }) : artTheater ? { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})`, width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }}>
+            <div ref={playerRef} onMouseMove={(e) => { artHide.poke(); artLastPointer.current = { x: e.clientX, y: e.clientY }; updateArtSeekHover(e.clientX, e.clientY); }} onTouchStart={artHide.poke} className={`pv-darkzone pv-fs relative overflow-hidden ${artFs.expanded ? "fixed inset-0 z-[85] m-0 h-[100dvh] w-full bg-black" : artTheater ? "mt-3 rounded-none" : "-mx-4 mt-3 sm:mx-0 sm:rounded-xl"}`} style={artFs.expanded ? (artFs.rotated ? { width: "100dvh", height: "100dvw", margin: "auto", transform: "rotate(90deg)", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` } : { background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }) : artTheater ? { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})`, width: "100vw", marginLeft: "calc(50% - 50vw)", marginRight: "calc(50% - 50vw)" } : { aspectRatio: "16/9", background: `linear-gradient(135deg, ${current.g[0]}, ${current.g[1]})` }}>
               <Motif v={current} big />
               {artPrerollShown && artPrerollAd && <PrerollAd ad={artPrerollAd} onDone={skipArtPreroll} />}
               <span className="absolute inset-0 bg-black/25" aria-hidden="true" />
@@ -3336,7 +3301,7 @@ export function App() {
               <button type="button" aria-label="Download video" aria-disabled={dlBusy} onClick={() => void downloadCurrent()} className="flex items-center gap-1.5 rounded-full bg-[var(--surface2)] px-3.5 py-2 transition active:scale-90 disabled:opacity-50"><Icon n="download" size={19} tone="accent" /><span className="text-sm font-semibold">{dlBusy ? "Getting link…" : "Download"}</span></button>
               <button type="button" aria-label="Share video" onClick={() => setShareOpen(true)} className="p-2 transition active:scale-90"><Icon n="share" size={20} tone="accent" /></button>
               <button type="button" aria-label="Comments" onClick={() => setCommentsOpen(!commentsOpen)} className="flex items-center gap-1 p-2 transition active:scale-90"><Icon n="comment" size={20} tone="accent" /><span className="text-sm font-semibold">2</span></button>
-              <button type="button" aria-label="Report video" onClick={() => flash("Thanks — our team will take a look")} className="flex items-center gap-1.5 rounded-full bg-[var(--surface2)] px-3.5 py-2 transition active:scale-90"><Icon n="flag" size={19} tone="accent" /><span className="text-sm font-semibold">Report</span></button>
+              <button type="button" aria-label="Report video" onClick={() => openLegal("dmca")} className="flex items-center gap-1.5 rounded-full bg-[var(--surface2)] px-3.5 py-2 transition active:scale-90"><Icon n="flag" size={19} tone="accent" /><span className="text-sm font-semibold">Report</span></button>
             </div>
             {shareOpen && current && <ShareModal url={`${window.location.origin}/video/${current.id}`} title={current.title} onClose={() => setShareOpen(false)} />}
 
@@ -3365,20 +3330,20 @@ export function App() {
               <button type="button" onClick={() => setDescOpen(!descOpen)} aria-expanded={descOpen} className="py-1 font-semibold text-[var(--accent)] underline decoration-[var(--accent)]/60 underline-offset-4 transition hover:decoration-[var(--accent)] active:scale-95">{descOpen ? "Hide description" : "Show description"}</button>
               {descOpen && (
                 <div className="mt-3">
-                  {(current.description || !current.custom) && (
+                  {(current.description?.trim() || !current.custom) && (
                     <p className="text-sm leading-relaxed text-zinc-200">
-                      {current.description ?? `Filmed and edited by ${current.creator}, this ${current.category.toLowerCase()} video covers ${current.tags.join(", ")}. It has been watched ${fmtViews(current.views)} times and ${current.rating}% of viewers liked it. Watch in up to 4K, save it to Watch later, or explore more from ${current.creator}.`}
+                      {current.description?.trim() ? current.description : `Filmed and edited by ${current.creator}, this ${current.category.toLowerCase()} video covers ${current.tags.join(", ")}. It has been watched ${fmtViews(current.views)} times and ${current.rating}% of viewers liked it. Watch in up to 4K, save it to Watch later, or explore more from ${current.creator}.`}
                     </p>
                   )}
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-white">Categories:</span>
-                    <button type="button" onClick={() => openListing({ kind: "category", name: current.category })} className="rounded-md bg-[var(--surface2)] px-3 py-1.5 text-sm font-medium text-zinc-100 transition hover:text-[var(--accent)] active:scale-95">{current.category}</button>
+                    <button type="button" onClick={() => openListing({ kind: "category", name: current.category })} className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white transition active:scale-95">{current.category}</button>
                   </div>
                   {(() => { const ms = [...new Set([current.creator, ...current.models].filter(Boolean))]; return ms.length > 0 ? (
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-white">Models:</span>
                       {ms.map((m) => (
-                        <button key={m} type="button" onClick={() => openListing({ kind: "creator", name: m })} className="rounded-md bg-[var(--surface2)] px-3 py-1.5 text-sm font-medium text-zinc-100 transition hover:text-[var(--accent)] active:scale-95">{m}</button>
+                        <button key={m} type="button" onClick={() => openListing({ kind: "creator", name: m })} className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white transition active:scale-95">{m}</button>
                       ))}
                     </div>
                   ) : null; })()}
@@ -3449,7 +3414,7 @@ export function App() {
 
             <section aria-label={`Because you watch ${becauseTag}`} className="pt-9">
               <div className="flex items-baseline justify-between">
-                <h2 className="font-display text-lg font-black text-white sm:text-xl">{texts.secBecause} {titleCase(becauseTag)}</h2>
+                <h2 className="font-display text-lg font-black text-white sm:text-xl">{`${texts.secBecause} ${titleCase(becauseTag)}`}</h2>
                 <button type="button" onClick={() => openListing({ kind: "tag", name: becauseTag })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
               </div>
               <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
@@ -3522,7 +3487,7 @@ export function App() {
           }
           return (
             <section className="pt-5" aria-label={heading}>
-              <div className={`no-scrollbar -mx-4 flex gap-6 overflow-x-auto px-4 transition-all duration-300 ${chromeHidden ? "max-h-0 opacity-0" : "max-h-12 opacity-100"}`} role="tablist" aria-label="Feed filters">
+              <div className={`no-scrollbar -mx-4 flex gap-6 overflow-x-auto px-4 transition-all duration-300 [mask-image:linear-gradient(to_right,black_88%,transparent)] ${chromeHidden ? "max-h-0 opacity-0" : "max-h-12 opacity-100"}`} role="tablist" aria-label="Feed filters">
                 {FEED_TABS.map((t) => {
                   const active = listing.kind === "feed" && listing.name === t;
                   return (
@@ -3540,14 +3505,14 @@ export function App() {
                 <span aria-hidden="true">/</span>
                 <span className="line-clamp-1 max-w-[55%] font-semibold capitalize text-zinc-200">{listing.kind === "feed" ? heading : listing.name}</span>
               </nav>
-              <button type="button" onClick={() => listingBack(listing)} className="mt-3 rounded-full border border-[var(--border)] px-3 py-1.5 text-xs font-bold text-white transition active:scale-95">← Back to {listingSegment(listing)}</button>
+              <button type="button" onClick={() => listingBack(listing)} className="mt-3 rounded-full border border-[var(--border)] px-3 py-1.5 text-xs font-bold text-white transition active:scale-95">{`← Back to ${listingSegment(listing)}`}</button>
               <h1 className="font-display mt-4 text-xl font-black capitalize leading-tight text-white sm:text-2xl">{heading}</h1>
-              <p className="mt-1 text-[13px] text-[var(--dim)]">{listingCount(listing, list)}{listing.kind === "creator" && creatorInfo ? ` · ${creatorInfo.followers} followers` : ""}</p>
+              <p className="mt-1 text-[13px] text-[var(--dim)]">{listingCount(listing, list)}</p>
               {listing.kind === "feed" && (
                 <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Period filter">
                   <span className="text-sm font-semibold text-[var(--dim)]">Period:</span>
                   {(["all", "today", "week", "month"] as const).map((p) => (
-                    <button key={p} type="button" aria-pressed={listPeriod === p} onClick={() => { setListPeriod(p); setListPage(1); }} className={`rounded-full px-3.5 py-1.5 text-sm font-semibold transition active:scale-95 ${listPeriod === p ? "bg-[var(--accent)] text-white" : "bg-[var(--surface2)] text-zinc-200"}`}>{p === "all" ? "All time" : p === "today" ? "Today" : p === "week" ? "This week" : "This month"}</button>
+                    <button key={p} type="button" aria-pressed={listPeriod === p} onClick={() => { setListPeriod(p); goPage(1); }} className={`rounded-full px-3.5 py-1.5 text-sm font-semibold transition active:scale-95 ${listPeriod === p ? "bg-[var(--accent)] text-white" : "bg-[var(--surface2)] text-zinc-200"}`}>{p === "all" ? "All time" : p === "today" ? "Today" : p === "week" ? "This week" : "This month"}</button>
                   ))}
                 </div>
               )}
@@ -3580,8 +3545,7 @@ export function App() {
                       <p className="text-[13px] text-[var(--dim)]">{creatorInfo.videos} videos · {creatorInfo.followers} followers</p>
                     </div>
                   </div>
-                  <p className={`mt-3 max-w-2xl text-sm leading-relaxed text-zinc-300 ${bioOpen ? "" : "line-clamp-2"}`}>{creatorInfo.name} is one of the most-watched models on Pulse Video, with {creatorInfo.videos} videos and {creatorInfo.followers} followers. New uploads land every week.</p>
-                  <button type="button" onClick={() => setBioOpen(!bioOpen)} className="mt-1 py-1 font-semibold text-[var(--accent)]">{bioOpen ? "Less" : "More"}</button>
+                  <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-300">{creatorInfo.name} has {creatorInfo.videos} video{creatorInfo.videos === 1 ? "" : "s"} on this site.</p>
                 </div>
               )}
 
@@ -3590,7 +3554,7 @@ export function App() {
                   <span className="sr-only">Sort videos</span>
                   <select aria-label="Sort videos" value={sortBy} onChange={(e) => {
                     const v = e.target.value;
-                    setListPage(1);
+                    goPage(1);
                     scrollTopInstant();
                     if (listing.kind === "feed") {
                       if (v === "Newest") { openListing({ kind: "feed", name: "New" }); return; }
@@ -3631,8 +3595,8 @@ export function App() {
                 </div>
               )}
 
-              <NextButton disabled={safePage >= totalPages} onClick={() => { setListPage(safePage + 1); scrollTopInstant(); }} />
-              <Pagination page={safePage} total={totalPages} nextLabel={btnLabel("next", "Next")} onChange={(p) => { setListPage(p); scrollTopInstant(); }} />
+              <NextButton disabled={safePage >= totalPages} onClick={() => goPage(safePage + 1)} />
+              <Pagination page={safePage} total={totalPages} nextLabel={btnLabel("next", "Next")} hideNext onChange={(p) => goPage(p)} />
 
               {listing.kind !== "search" && (
                 <nav className="mt-9" aria-label="Related searches">
@@ -3652,7 +3616,7 @@ export function App() {
         {!notFound && !historyView && !current && !listing && !fileView && !legalView && tab === "home" && (
           <>
             <h1 className="font-display pt-5 text-xl font-black leading-tight text-white sm:text-2xl">{texts.homeH1}</h1>
-            <div className={`no-scrollbar -mx-4 flex gap-6 overflow-x-auto px-4 pt-3 transition-all duration-300 ${chromeHidden ? "max-h-0 opacity-0" : "max-h-12 opacity-100"}`} role="tablist" aria-label="Feed filters">
+            <div className={`no-scrollbar -mx-4 flex gap-6 overflow-x-auto px-4 pt-3 transition-all duration-300 [mask-image:linear-gradient(to_right,black_88%,transparent)] ${chromeHidden ? "max-h-0 opacity-0" : "max-h-12 opacity-100"}`} role="tablist" aria-label="Feed filters">
               {FEED_TABS.map((t) => {
                 const active = t === "For you";
                 return (
@@ -3665,7 +3629,7 @@ export function App() {
             </div>
             <div className="no-scrollbar -mx-4 flex gap-2.5 overflow-x-auto border-b border-[var(--border)] px-4 py-3">
               {chipNames.map((name) => (
-                <button key={name} type="button" aria-pressed={chip === name} onClick={() => { setChip(name); setShowAll(false); scrollTopInstant(); }} className={`flex min-h-11 shrink-0 items-center rounded-full px-4 text-[13px] font-semibold transition active:scale-95 ${chip === name ? "bg-white text-black" : "text-zinc-300 hover:text-white"}`}>{name}</button>
+                <button key={name} type="button" aria-pressed={chip === name} onClick={() => { setChip(name); setLatestCount(5); scrollTopInstant(); }} className={`flex min-h-11 shrink-0 items-center rounded-full px-4 text-[13px] font-semibold transition active:scale-95 ${chip === name ? "bg-white text-black" : "text-zinc-300 hover:text-white"}`}>{name}</button>
               ))}
               <button type="button" onClick={() => goTab("categories")} className="flex min-h-11 shrink-0 items-center text-[13px] font-bold text-[var(--accent)]">All {CATEGORIES.length}</button>
             </div>
@@ -3694,9 +3658,9 @@ export function App() {
               <div className="mt-3 mx-auto flex w-full max-w-[760px] flex-col gap-6">
                 {latestHome.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} badge={v.days <= 6 ? "NEW" : undefined} />)}
               </div>
-              {!showAll && (chip === "All" ? newest.length : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase())).length) > 5 && (
+              {(chip === "All" ? newest.length : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase())).length) > latestCount && (
                 <div className="mt-7 text-center">
-                  <button type="button" onClick={() => setShowAll(true)} className="rounded-full bg-white px-10 py-3.5 font-bold text-black">{btnLabel("showMore", "Show more")}</button>
+                  <button type="button" onClick={() => setLatestCount((c) => c + 12)} className="rounded-full bg-white px-10 py-3.5 font-bold text-black">{btnLabel("showMore", "Show more")}</button>
                 </div>
               )}
             <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "feed", name: "New" })} />
@@ -3799,13 +3763,20 @@ export function App() {
             </nav>
             <h1 className="font-display mt-3 text-xl font-black text-white sm:text-2xl">Top Rated Channels</h1>
             <p className="mt-1 text-[13px] text-[var(--dim)]">{channelsWithVideos.length} channels</p>
+            <div className="mt-4">
+              <label className="relative block max-w-md">
+                <span className="sr-only">Search channels</span>
+                <input value={channelQuery} onChange={(e) => setChannelQuery(e.target.value)} placeholder="Search channels" className="w-full rounded-full border border-[var(--border)] bg-[var(--surface)] py-2.5 pl-4 pr-10 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--accent)]"><Icon n="search" size={18} tone="accent" /></span>
+              </label>
+            </div>
             <div className="mt-5 grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3">
-              {channelsWithVideos.map((ch) => (
+              {channelsWithVideos.filter((ch) => !channelQuery.trim() || ch.name.toLowerCase().includes(channelQuery.trim().toLowerCase())).map((ch) => (
                 <button key={ch.name} type="button" onClick={() => openListing({ kind: "channel", name: ch.name })} className="relative block overflow-hidden rounded-xl text-left transition active:scale-[0.98]" style={{ aspectRatio: "16/9", background: `linear-gradient(135deg, ${ch.g[0]}, ${ch.g[1]})` }} aria-label={`Channel ${ch.name}`}>
                   <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" aria-hidden="true" />
                   <span className="absolute inset-x-3 bottom-2.5">
                     <span className="font-display block line-clamp-1 text-sm font-extrabold text-white">{ch.name}</span>
-                    <span className="block text-xs text-zinc-300">{ch.videos} videos</span>
+                    <span className="block text-xs text-zinc-300">{ch.videos} video{Number(ch.videos) === 1 ? "" : "s"}</span>
                   </span>
                 </button>
               ))}
@@ -3831,7 +3802,7 @@ export function App() {
                     {top ? (
                       <span className="relative block">
                         <Thumb v={top} />
-                        <span className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black/85 to-transparent px-4 pb-3 pt-10 text-white">
+                        <span className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black/85 to-transparent px-4 pb-9 pt-10 text-white">
                           <span className="font-display block text-lg font-black">{c.name}</span>
                           <span className="text-sm text-zinc-300">{c.count} videos</span>
                         </span>
@@ -3850,17 +3821,7 @@ export function App() {
             <button type="button" onClick={() => goTab("creators")} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{CREATORS.length}</span></button>
             <button type="button" onClick={() => goTab("channels")} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></button>
             <button type="button" onClick={() => goTab("tags")} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></button>
-            <button type="button" onClick={() => flash("Language is set to English — 19 more in the selector above")} className="mt-5 flex w-full items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-4 text-left">
-              <span className="text-sm text-white">Language</span><span className="text-[var(--dim)]">English and 19 more</span>
-            </button>
-            {signedIn ? (
-              <p className="mt-5 rounded-2xl bg-[var(--surface)] px-4 py-4 text-center text-white">Signed in as <b>Guest viewer</b> · <button type="button" className="font-bold text-[var(--accent)]" onClick={() => setSignedIn(false)}>Log out</button></p>
-            ) : (
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                <button type="button" onClick={() => openAuth("login")} className="rounded-full border border-zinc-600 py-3.5 font-bold text-white">Log in</button>
-                <button type="button" onClick={() => openAuth("signup")} className="rounded-full bg-[var(--accent)] py-3.5 font-bold text-white">Sign up</button>
-              </div>
-            )}
+
           </section>
         )}
 
@@ -3904,7 +3865,7 @@ export function App() {
               <span aria-hidden="true">/</span>
               <span className="font-semibold text-zinc-200">Models</span>
             </nav>
-            <h1 className="font-display mt-3 text-xl font-black leading-tight text-white sm:text-2xl">Models Having Most Videos</h1>
+            <h1 className="font-display mt-3 text-xl font-black leading-tight text-white sm:text-2xl">Models with the Most Videos</h1>
             <p className="mt-1 text-[13px] text-[var(--dim)]">{modelsWithVideos.length} models</p>
             <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4">
               {modelSlice.map((c) => (
@@ -3968,13 +3929,14 @@ export function App() {
             <button type="button" onClick={() => goTab("categories")} className="py-1">Categories</button>
             <button type="button" onClick={() => goTab("creators")} className="py-1">Models</button>
             <button type="button" onClick={() => goTab("channels")} className="py-1">Channels</button>
-            <button type="button" onClick={() => flash("Content removal requests: use the flag icon on any video")} className="py-1">Content removal</button>
-            <button type="button" onClick={() => flash("All models on Pulse Video are verified adults")} className="py-1">2257</button>
-            <button type="button" onClick={() => flash("DMCA: report via the flag icon on any video")} className="py-1">DMCA</button>
+            <button type="button" onClick={() => openLegal("dmca")} className="py-1">Content removal</button>
+            <button type="button" onClick={() => openLegal("2257")} className="py-1">2257</button>
+            <button type="button" onClick={() => openLegal("dmca")} className="py-1">DMCA</button>
             <button type="button" onClick={() => openLegal("terms")} className="py-1">Terms</button>
             <button type="button" onClick={() => openLegal("privacy")} className="py-1">Privacy</button>
           </nav>
-          <p className="mt-4 leading-relaxed">{texts.footerText}</p>
+          {texts.footerText ? <p className="mt-4 leading-relaxed">{texts.footerText}</p> : null}
+          <p className="mt-4 leading-relaxed">© {new Date().getFullYear()} {texts.siteName || "Pulse Video"}. All rights reserved. All models are 18 years of age or older. This site is intended for adults only — you must be 18 or older (or the age of majority in your country) to use it.</p>
         </footer>
         )}
       </main>
@@ -4014,21 +3976,11 @@ export function App() {
               <button type="button" onClick={() => goTab("channels")} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></button>
               <button type="button" onClick={() => goTab("tags")} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></button>
             </div>
-            <button type="button" onClick={() => flash("Use the language selector in the header — 20 languages")} className="mt-5 flex w-full items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-4 text-left">
-              <span className="text-sm text-white">Language</span><span className="text-[var(--dim)]">English and 19 more</span>
-            </button>
-            {signedIn ? (
-              <p className="mt-5 rounded-2xl bg-[var(--surface)] px-4 py-4 text-center text-white">Signed in as <b>Guest viewer</b> · <button type="button" className="font-bold text-[var(--accent)]" onClick={() => setSignedIn(false)}>Log out</button></p>
-            ) : (
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                <button type="button" onClick={() => openAuth("login")} className="rounded-full border border-zinc-600 py-3.5 font-bold text-white">Log in</button>
-                <button type="button" onClick={() => openAuth("signup")} className="rounded-full bg-[var(--accent)] py-3.5 font-bold text-white">Sign up</button>
-              </div>
-            )}
+
             <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-[var(--dim)]" aria-label="Legal">
-              <button type="button" onClick={() => flash("Content removal requests: use the flag icon on any video")} className="py-1">Content removal</button>
-              <button type="button" onClick={() => flash("All models on Pulse Video are verified adults")} className="py-1">2257</button>
-              <button type="button" onClick={() => flash("DMCA: report via the flag icon on any video")} className="py-1">DMCA</button>
+              <button type="button" onClick={() => openLegal("dmca")} className="py-1">Content removal</button>
+              <button type="button" onClick={() => openLegal("2257")} className="py-1">2257</button>
+              <button type="button" onClick={() => openLegal("dmca")} className="py-1">DMCA</button>
               <button type="button" onClick={() => openLegal("terms")} className="py-1">Terms</button>
               <button type="button" onClick={() => openLegal("privacy")} className="py-1">Privacy</button>
             </nav>
@@ -4080,7 +4032,7 @@ export function App() {
             </div>
             <div className="flex gap-3 border-t border-[var(--border)] px-5 py-4">
               <button type="button" onClick={() => setDraftFilters(NO_FILTERS)} className="flex-1 rounded-full border border-[var(--border)] py-3 font-bold text-white">Clear all</button>
-              <button type="button" onClick={() => { setAppliedFilters(draftFilters); setFiltersOpen(false); setListPage(1); scrollTopInstant(); }} className="flex-1 rounded-full bg-[var(--accent)] py-3 font-bold text-white">Show results</button>
+              <button type="button" onClick={() => { setAppliedFilters(draftFilters); setFiltersOpen(false); goPage(1); scrollTopInstant(); }} className="flex-1 rounded-full bg-[var(--accent)] py-3 font-bold text-white">Show results</button>
             </div>
           </div>
         </div>
@@ -4116,13 +4068,15 @@ export function App() {
       <nav aria-label="Main" className={`fixed inset-x-0 bottom-0 z-50 border-t border-[var(--border)] bg-[var(--surface)]/97 pb-safe backdrop-blur transition-transform duration-300 ${chromeHidden ? "translate-y-full" : ""}`}>
         <div className="mx-auto grid max-w-6xl grid-cols-5 px-2">
           {bottomTabs.map((t) => {
-            const active = navActive === t.key && !drawer && !authView;
+            const active = navActive === t.key && !drawer;
             return (
               <button key={t.key} type="button" aria-label={t.label} aria-current={active ? "page" : undefined} onClick={() => goTab(t.key)} className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold transition active:scale-90 ${active ? "text-[var(--accent)]" : "text-zinc-400"}`}>
                 {active && <span className="absolute inset-x-6 top-0 h-[3px] rounded-b bg-[var(--accent)]" />}
-                <Icon n={t.icon} size={23} tone="accent" />
+                <span className="relative">
+                  <Icon n={t.icon} size={23} tone="accent" />
+                  {t.key === "profile" && (likes.length + saves.length) > 0 && <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-black text-white">{likes.length + saves.length}</span>}
+                </span>
                 {t.label}
-                {t.key === "profile" && (likes.length + saves.length) > 0 && <span className="absolute right-[22%] top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-black text-white">{likes.length + saves.length}</span>}
               </button>
             );
           })}

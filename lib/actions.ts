@@ -134,9 +134,9 @@ export interface ActionDef {
 
 export const ACTIONS: Record<string, ActionDef> = {
   getState: {
-    request: z.object({}),
-    handler: async () => {
-      const rows = await listInteractions();
+    request: z.object({ viewer: z.string().max(64).optional() }),
+    handler: async (args: { viewer?: string }) => {
+      const rows = await listInteractions(args.viewer);
       return stateResponse.parse({
         likes: rows.filter((r) => r.kind === "like").map((r) => r.itemKey),
         saves: rows.filter((r) => r.kind === "save").map((r) => r.itemKey),
@@ -148,30 +148,34 @@ export const ACTIONS: Record<string, ActionDef> = {
   },
 
   toggleInteraction: {
-    request: z.object({ kind: kindEnum, itemKey: z.string().min(1).max(120) }),
-    handler: async (args: { kind: InteractionKind; itemKey: string }) => {
-      const active = await toggleInteraction(args.kind, args.itemKey);
+    request: z.object({ kind: kindEnum, itemKey: z.string().min(1).max(120), viewer: z.string().max(64).optional() }),
+    handler: async (args: { kind: InteractionKind; itemKey: string; viewer?: string }) => {
+      const active = await toggleInteraction(args.kind, args.itemKey, args.viewer);
       return { active };
     },
   },
 
   recordHistory: {
-    request: z.object({ itemKey: z.string().min(1).max(120) }),
-    handler: async (args: { itemKey: string }) => {
-      await recordHistory(args.itemKey);
+    request: z.object({ itemKey: z.string().min(1).max(120), viewer: z.string().max(64).optional() }),
+    handler: async (args: { itemKey: string; viewer?: string }) => {
+      await recordHistory(args.itemKey, args.viewer);
       return { ok: true as const };
     },
   },
 
   clearHistory: {
-    /* Clearing history wipes a SHARED list (the site has no per-viewer
-       accounts), so an unauthenticated visitor could delete everyone's
-       history. Admin-only now; the History page shows its Clear button
-       only while an admin session is active. */
-    request: z.object({ token: z.string().max(500) }),
-    handler: async (args: { token: string }) => {
-      requireAdmin(args.token);
-      await clearHistory();
+    /* Per-viewer (2026-11-29): a visitor clears only their OWN history
+       (viewer id), so no admin token is needed. An admin token still
+       clears everyone's history. */
+    request: z.object({ token: z.string().max(500).optional(), viewer: z.string().max(64).optional() }),
+    handler: async (args: { token?: string; viewer?: string }) => {
+      if (args.token) {
+        requireAdmin(args.token);
+        await clearHistory();
+        return { ok: true as const };
+      }
+      if (!args.viewer) throw new Error("viewer is required");
+      await clearHistory(args.viewer);
       return { ok: true as const };
     },
   },

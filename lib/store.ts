@@ -8,9 +8,12 @@
 // On Vercel there is no bundled SQLite file, so the same two documents
 // live as JSON blobs in a Vercel Blob store (private blobs, read/write
 // via BLOB_READ_WRITE_TOKEN, which Vercel injects when the store is
-// connected to the project). The public shape is unchanged: interactions
-// are global (the live site has no per-viewer accounts — getState returns
-// every row, newest first), and admin_state is one payload string.
+// connected to the project). The public shape is unchanged, except
+// interactions are PER-VIEWER (2026-11-29): the site has no accounts, so
+// each browser gets a stable random viewer id (localStorage) and every
+// row carries it — getState returns only that viewer's rows, newest
+// first. Rows written before this change have no viewer id and are
+// inert (nobody sees them). admin_state is one payload string.
 //
 // Concurrency: reads are read-modify-write with last-write-wins. That
 // matches the traffic this site gets; a lost toggle under simultaneous
@@ -30,6 +33,7 @@ export interface InteractionRow {
   kind: InteractionKind;
   itemKey: string;
   createdAt: number; // ms epoch
+  viewer?: string; // per-viewer id (localStorage "pv-viewer"); rows without one are legacy/global and inert
 }
 
 const INTERACTIONS_PATH = "data/interactions.json";
@@ -124,21 +128,25 @@ function sortRows(rows: InteractionRow[]): InteractionRow[] {
   return [...rows].sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
 }
 
-export async function listInteractions(): Promise<InteractionRow[]> {
+export async function listInteractions(viewer?: string): Promise<InteractionRow[]> {
   const rows = await readJson<InteractionRow[]>(INTERACTIONS_PATH, "interactions.json", []);
+  /* Per-viewer scoping: a viewer sees only their own rows. A viewer id
+     is a short random token; anything else (missing, non-string) matches
+     nothing, so legacy global rows never leak into a visitor's state. */
+  const scoped = viewer ? rows.filter((r) => r.viewer === viewer) : rows;
   /* A35: drop malformed rows instead of letting one bad row break
      getState or crash a toggle. A row is valid only if its kind is
      one of the four, its key is a non-empty string and its id/time
      are finite numbers. */
-  const valid = rows.filter(
+  const valid = scoped.filter(
     (r): r is InteractionRow =>
       !!r && typeof r === "object" &&
       (r.kind === "like" || r.kind === "save" || r.kind === "follow" || r.kind === "history" || r.kind === "dislike") &&
       typeof r.itemKey === "string" && r.itemKey.length > 0 &&
       Number.isFinite(r.id) && Number.isFinite(r.createdAt),
   );
-  if (valid.length !== rows.length) {
-    console.warn(`[store] dropped ${rows.length - valid.length} malformed interaction row(s)`);
+  if (valid.length !== scoped.length) {
+    console.warn(`[store] dropped ${scoped.length - valid.length} malformed interaction row(s)`);
   }
   return sortRows(valid);
 }
@@ -154,7 +162,7 @@ function nextId(): number {
   return lastId;
 }
 
-export async function toggleInteraction(kind: InteractionKind, itemKey: string): Promise<boolean> {
+export async function toggleInteraction(kind: InteractionKind, itemKey: string, viewer?: string): Promise<boolean> {
   /* Verify-and-retry (2026-11-29): toggleInteraction and recordHistory
      both read-modify-write the same interactions.json Blob file with
      no locking, so a concurrent history write (video open/play fires
@@ -163,46 +171,53 @@ export async function toggleInteraction(kind: InteractionKind, itemKey: string):
      expected state; if a concurrent write clobbered it, redo the
      toggle from the fresh state (up to 3 attempts). Reads use
      useCache:false, so the verify read is fresh, not a stale CDN copy. */
+  /* Per-viewer: the toggle reads/writes only this viewer's rows, but the
+     document is shared, so the write must preserve other viewers' rows
+     (read the full doc, replace only this viewer's slice). */
   let active = false;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const rows = await listInteractions();
+    const all = await listInteractions();
+    const rows = viewer ? all.filter((r) => r.viewer === viewer) : all;
     const idx = rows.findIndex((r) => r.kind === kind && r.itemKey === itemKey);
     if (idx >= 0) {
       rows.splice(idx, 1);
       active = false;
     } else {
       const now = Date.now();
-      rows.unshift({ id: nextId(), kind, itemKey, createdAt: now });
+      rows.unshift({ id: nextId(), kind, itemKey, createdAt: now, ...(viewer ? { viewer } : {}) });
       active = true;
     }
-    await writeJson(INTERACTIONS_PATH, "interactions.json", rows);
-    const check = await listInteractions();
+    const others = viewer ? all.filter((r) => r.viewer !== viewer) : [];
+    await writeJson(INTERACTIONS_PATH, "interactions.json", sortRows([...rows, ...others]));
+    const check = await listInteractions(viewer);
     if (check.some((r) => r.kind === kind && r.itemKey === itemKey) === active) return active;
   }
   /* All retries were clobbered — report the true state so the caller
      never claims a flip that did not stick. */
-  const final = await listInteractions();
+  const final = await listInteractions(viewer);
   return final.some((r) => r.kind === kind && r.itemKey === itemKey);
 }
 
-export async function recordHistory(itemKey: string): Promise<void> {
-  const rows = await listInteractions();
+export async function recordHistory(itemKey: string, viewer?: string): Promise<void> {
+  const all = await listInteractions();
+  const rows = viewer ? all.filter((r) => r.viewer === viewer) : all;
   const kept = rows.filter((r) => !(r.kind === "history" && r.itemKey === itemKey));
   const now = Date.now();
-  kept.unshift({ id: nextId(), kind: "history", itemKey, createdAt: now });
-  /* A39: cap watch history at the 200 newest rows — the document
-     grows without bound otherwise, and every getState reads it. */
+  kept.unshift({ id: nextId(), kind: "history", itemKey, createdAt: now, ...(viewer ? { viewer } : {}) });
+  /* A39: cap watch history at the 200 newest rows PER VIEWER — the
+     document grows without bound otherwise, and every getState reads it. */
   const history = kept.filter((r) => r.kind === "history").slice(0, 200);
   const rest = kept.filter((r) => r.kind !== "history");
-  await writeJson(INTERACTIONS_PATH, "interactions.json", sortRows([...history, ...rest]));
+  const others = viewer ? all.filter((r) => r.viewer !== viewer) : [];
+  await writeJson(INTERACTIONS_PATH, "interactions.json", sortRows([...history, ...rest, ...others]));
 }
 
-export async function clearHistory(): Promise<void> {
+export async function clearHistory(viewer?: string): Promise<void> {
   const rows = await listInteractions();
   await writeJson(
     INTERACTIONS_PATH,
     "interactions.json",
-    rows.filter((r) => r.kind !== "history"),
+    viewer ? rows.filter((r) => !(r.kind === "history" && r.viewer === viewer)) : rows.filter((r) => r.kind !== "history"),
   );
 }
 

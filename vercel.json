@@ -1,1 +1,121 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","buildCommand":"bun run build","functions":{"api/actions.ts":{"maxDuration":10},"api/catalog.ts":{"maxDuration":10},"api/page.ts":{"includeFiles":"dist/index.html","maxDuration":10},"api/robots.ts":{"maxDuration":10},"api/sitemap.ts":{"maxDuration":10}},"headers":[{"headers":[{"key":"Cache-Control","value":"public, max-age=31536000, immutable"}],"source":"/assets/(.*)"},{"headers":[{"key":"X-Content-Type-Options","value":"nosniff"}],"source":"/(.*)"}],"installCommand":"bun install","outputDirectory":"dist","rewrites":[{"destination":"/api/sitemap","source":"/sitemap.xml"},{"destination":"/api/robots","source":"/robots.txt"},{"destination":"/api/page?id=:id","source":"/video/:id"},{"destination":"/index.html","source":"/(.*)"}],"regions":["sin1"]}
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "bun run build",
+  "functions": {
+    "api/actions.ts": {
+      "maxDuration": 10
+    },
+    "api/catalog.ts": {
+      "maxDuration": 10
+    },
+    "api/page.ts": {
+      "includeFiles": "dist/index.html",
+      "maxDuration": 10
+    },
+    "api/robots.ts": {
+      "maxDuration": 10
+    },
+    "api/sitemap.ts": {
+      "maxDuration": 10
+    }
+  },
+  "headers": [
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ],
+      "source": "/assets/(.*)"
+    },
+    {
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        }
+      ],
+      "source": "/(.*)"
+    }
+  ],
+  "installCommand": "bun install",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "destination": "/api/sitemap",
+      "source": "/sitemap.xml"
+    },
+    {
+      "destination": "/api/robots",
+      "source": "/robots.txt"
+    },
+    {
+      "destination": "/api/page?id=:id",
+      "source": "/video/:id"
+    },
+    {
+      "destination": "/api/page?route=/categories/:slug",
+      "source": "/categories/:slug"
+    },
+    {
+      "destination": "/api/page?route=/models/:slug",
+      "source": "/models/:slug"
+    },
+    {
+      "destination": "/api/page?route=/channels/:slug",
+      "source": "/channels/:slug"
+    },
+    {
+      "destination": "/api/page?route=/tag/:slug",
+      "source": "/tag/:slug"
+    },
+    {
+      "destination": "/api/page?route=/most-popular",
+      "source": "/most-popular"
+    },
+    {
+      "destination": "/api/page?route=/top-rated",
+      "source": "/top-rated"
+    },
+    {
+      "destination": "/api/page?route=/latest-updates",
+      "source": "/latest-updates"
+    },
+    {
+      "destination": "/api/page?route=/longest",
+      "source": "/longest"
+    },
+    {
+      "destination": "/api/page?route=/recommended",
+      "source": "/recommended"
+    },
+    {
+      "destination": "/api/page?route=/categories",
+      "source": "/categories"
+    },
+    {
+      "destination": "/api/page?route=/models",
+      "source": "/models"
+    },
+    {
+      "destination": "/api/page?route=/channels",
+      "source": "/channels"
+    },
+    {
+      "destination": "/api/page?route=/tags",
+      "source": "/tags"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/(.*)"
+    }
+  ],
+  "regions": [
+    "sin1"
+  ]
+}

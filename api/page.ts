@@ -14,7 +14,9 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { buildVideoPageMeta, getVideoForPage, injectVideoMeta, siteBaseFromRequest } from "../lib/seo.js";
+import { buildRoutePageMeta, buildVideoPageMeta, getVideoForPage, injectVideoMeta, siteBaseFromRequest } from "../lib/seo.js";
+import { buildEffective, parseAdminState } from "../lib/catalog.js";
+import { getAdminPayload } from "../lib/store.js";
 
 export const config = { maxDuration: 10 };
 
@@ -52,7 +54,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const shell = await readShell(req);
   if (!shell) return res.redirect(302, "/");
   const id = typeof req.query.id === "string" ? req.query.id : "";
+  const route = typeof req.query.route === "string" ? req.query.route : "";
   let html = shell;
+  if (route) {
+    /* Taxonomy / feed / tab page: inject that page's own meta. An
+       unknown slug serves the plain shell (the client shows its 404). */
+    try {
+      const payload = await getAdminPayload();
+      const admin = parseAdminState(payload);
+      const eff = buildEffective(admin);
+      const brand = admin.texts.siteName || "Pulse Video";
+      const meta = buildRoutePageMeta(siteBaseFromRequest(req), route, brand, eff);
+      if (meta) html = injectVideoMeta(html, meta);
+    } catch (err) {
+      console.error("[page] route meta failed, serving plain shell:", err instanceof Error ? err.message : err);
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.status(200).send(html);
+  }
   if (id) {
     try {
       const found = await getVideoForPage(id);
