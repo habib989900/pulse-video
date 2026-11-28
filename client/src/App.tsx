@@ -1213,7 +1213,12 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setSelLabel(null);
     setPinned(null);
     triedLabelsRef.current = new Set();
-    freshAdoptRef.current = { armed: false, dataAt: 0 };
+    /* Arm the fresh-adopt gate: the pin effect must wait for the NEW
+       resolve's data instead of adopting the STALE (expired) URLs the
+       query still holds — adopting stale URLs just errors again and
+       the button looks dead (the Preview re-test clicked it twice
+       and saw no switch). */
+    freshAdoptRef.current = { armed: true, dataAt: fileQ.dataUpdatedAt ?? 0 };
     setRetryNonce((n) => n + 1);
     void queryClient.invalidateQueries({ queryKey: ["embedFile", v.id] });
   };
@@ -1539,7 +1544,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
                 controls stay inside the iframe). The bar itself lets
                 clicks through to the iframe; only the button takes them. */}
             <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-end gap-1 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 text-white">
-              <button type="button" onClick={retryNative} className="pointer-events-auto rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold text-white transition active:scale-95">Try our player</button>
+              <button type="button" onClick={retryNative} disabled={fileQ.isFetching} className="pointer-events-auto rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold text-white transition active:scale-95 disabled:opacity-60">{fileQ.isFetching ? "Retrying…" : "Try our player"}</button>
               <button type="button" aria-label={isFs ? "Exit fullscreen" : "Fullscreen"} aria-pressed={isFs} onClick={toggleFullscreen} className="pointer-events-auto p-1.5 transition active:scale-90"><Icon n={isFs ? "compress" : "expand"} size={20} /></button>
             </div>
           </>
