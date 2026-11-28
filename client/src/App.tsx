@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, type ViewerState } from "./api";
 import { cardThumbUrl, fullThumbUrl, previewUrlFor } from "./thumb";
 import {
   buildEffective, buildRobotsTxt, buildSitemapXml, fmtDur, fmtViews, isVideoFileUrl,
@@ -2014,8 +2014,29 @@ export function App() {
 
   const toggle = useMutation({
     mutationFn: async (a: { kind: "like" | "save" | "follow" | "dislike"; itemKey: string }) => await api.toggleInteraction(a),
+    onMutate: async (a) => {
+      /* Optimistic update (2026-11-29): the heart fills the instant
+         the viewer taps. Without it the button looked dead until the
+         POST plus state refetch round-tripped (seconds on a cold
+         function) — the "clicking Like changes nothing" the owner
+         reported. The paired like/dislike tap fires two mutations;
+         each onMutate flips only its own kind, so they compose. */
+      await qc.cancelQueries({ queryKey: ["state"] });
+      const prev = qc.getQueryData<ViewerState>(["state"]);
+      qc.setQueryData<ViewerState>(["state"], (old) => {
+        if (!old) return old;
+        const key = a.kind === "like" ? "likes" : a.kind === "save" ? "saves" : a.kind === "follow" ? "follows" : "dislikes";
+        const list = old[key] ?? [];
+        const next = list.includes(a.itemKey) ? list.filter((x) => x !== a.itemKey) : [...list, a.itemKey];
+        return { ...old, [key]: next };
+      });
+      return { prev };
+    },
+    onError: (e, _a, ctx) => {
+      if (ctx?.prev) qc.setQueryData(["state"], ctx.prev);
+      setNotice(e instanceof Error ? e.message : "Something went wrong");
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["state"] }),
-    onError: (e) => setNotice(e instanceof Error ? e.message : "Something went wrong"),
   });
   /* Download the current video's file: the resolve is shared with the
      player's own query (same key), so this costs no extra fetch once

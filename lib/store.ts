@@ -155,17 +155,34 @@ function nextId(): number {
 }
 
 export async function toggleInteraction(kind: InteractionKind, itemKey: string): Promise<boolean> {
-  const rows = await listInteractions();
-  const idx = rows.findIndex((r) => r.kind === kind && r.itemKey === itemKey);
-  if (idx >= 0) {
-    rows.splice(idx, 1);
+  /* Verify-and-retry (2026-11-29): toggleInteraction and recordHistory
+     both read-modify-write the same interactions.json Blob file with
+     no locking, so a concurrent history write (video open/play fires
+     one) can overwrite a Like — the tap then never sticks, even after
+     the refetch. After writing, re-read and confirm the row is in the
+     expected state; if a concurrent write clobbered it, redo the
+     toggle from the fresh state (up to 3 attempts). Reads use
+     useCache:false, so the verify read is fresh, not a stale CDN copy. */
+  let active = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const rows = await listInteractions();
+    const idx = rows.findIndex((r) => r.kind === kind && r.itemKey === itemKey);
+    if (idx >= 0) {
+      rows.splice(idx, 1);
+      active = false;
+    } else {
+      const now = Date.now();
+      rows.unshift({ id: nextId(), kind, itemKey, createdAt: now });
+      active = true;
+    }
     await writeJson(INTERACTIONS_PATH, "interactions.json", rows);
-    return false;
+    const check = await listInteractions();
+    if (check.some((r) => r.kind === kind && r.itemKey === itemKey) === active) return active;
   }
-  const now = Date.now();
-  rows.unshift({ id: nextId(), kind, itemKey, createdAt: now });
-  await writeJson(INTERACTIONS_PATH, "interactions.json", rows);
-  return true;
+  /* All retries were clobbered — report the true state so the caller
+     never claims a flip that did not stick. */
+  const final = await listInteractions();
+  return final.some((r) => r.kind === kind && r.itemKey === itemKey);
 }
 
 export async function recordHistory(itemKey: string): Promise<void> {
