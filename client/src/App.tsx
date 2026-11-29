@@ -1785,20 +1785,36 @@ function LogoText({ text, size = 19 }: { text: string; size?: number }) {
   );
 }
 
-function Avatar({ name, g, size = 112, photo }: { name: string; g: [string, string]; size?: number; photo?: string | null }) {
-  const initials = name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+function Avatar({ size = 112, photo }: { size?: number; photo?: string | null }) {
   const [photoFailed, setPhotoFailed] = useState(false);
   /* A new photo URL resets the failure flag, so a tile never gets
-     stuck on initials after its photo is replaced. */
+     stuck on the logo after its photo is replaced. */
   useEffect(() => { setPhotoFailed(false); }, [photo]);
-  /* A real model photo replaces the gradient initials — square with
-     4 visible corners, like the rest of the site's model photos. A
-     photo that fails to load falls back to the initials tile, so a
-     broken photo URL never leaves a black empty tile. */
+  /* A real model photo shows here — square with 4 visible corners,
+     like the rest of the site's model photos. A model with no photo,
+     or one whose photo fails to load, gets the site logo on a plain
+     white tile — the same logo placeholder video thumbnails use.
+     It is pure text + inline SVG, so a missing photo costs zero
+     network: no image is requested, retried or 404'd. Large tiles
+     get the full DESI♥PORN wordmark; small chips get just the heart
+     mark, which stays legible at that size. */
   if (photo && !photoFailed) return <img src={photo} alt="" loading="lazy" onError={() => setPhotoFailed(true)} className="shrink-0 rounded-[12px] object-cover ring-1 ring-white/15" style={{ width: `min(${size}px, 40vw)`, height: `min(${size}px, 40vw)` }} aria-hidden="true" />;
+  const tile = `min(${size}px, 40vw)`;
+  if (size >= 100) {
+    const fs = Math.min(22, Math.max(10, Math.round(size * 0.09)));
+    return (
+      <span className="flex shrink-0 items-center justify-center rounded-[12px] bg-white ring-1 ring-white/15" style={{ width: tile, height: tile }} aria-hidden="true">
+        <span className="font-display flex items-center justify-center font-black tracking-tight" style={{ fontSize: fs }}>
+          <span className="text-[var(--accent)]">DESI</span>
+          <LogoHeart size={Math.max(10, Math.round(size * 0.075))} />
+          <span className="text-black">PORN</span>
+        </span>
+      </span>
+    );
+  }
   return (
-    <span className="font-display flex items-center justify-center rounded-[12px] font-black text-white shrink-0 ring-1 ring-white/15" style={{ width: `min(${size}px, 40vw)`, height: `min(${size}px, 40vw)`, background: `linear-gradient(135deg, ${g[0]}, ${g[1]})`, fontSize: `min(${Math.round(size * 0.32)}px, 12.8vw)` }} aria-hidden="true">
-      {initials}
+    <span className="flex shrink-0 items-center justify-center rounded-[12px] bg-white ring-1 ring-white/15" style={{ width: tile, height: tile }} aria-hidden="true">
+      <LogoHeart size={Math.max(14, Math.round(size * 0.45))} />
     </span>
   );
 }
@@ -3302,7 +3318,7 @@ export function App() {
                     <p className="px-4 pb-1 pt-2 text-[11px] font-black uppercase tracking-wider text-[var(--dim)]">Models</p>
                     {suggestions.models.map((c) => (
                       <a key={c.name} href={routeForListing({ kind: "creator", name: c.name })} onClick={(e) => { e.preventDefault(); setSuggOpen(false); setQuery(""); openListing({ kind: "creator", name: c.name }); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
-                        <Avatar name={c.name} g={c.g} size={32} photo={c.photo} />
+                        <Avatar size={32} photo={c.photo} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold text-white">{c.name}</span>
                           <span className="block text-xs text-[var(--dim)]">{c.videos} videos</span>
@@ -3514,7 +3530,7 @@ export function App() {
             {current.creator && (
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
               <a  href={routeForListing({ kind: "creator", name: current.creator })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: current.creator }); }} className="flex items-center gap-2.5 transition active:scale-[0.97]" aria-label={`More videos by ${current.creator}`}>
-                {(() => { const c = CREATORS.find((x) => x.name === current.creator); return c ? <Avatar name={c.name} g={c.g} size={40} photo={c.photo} /> : null; })()}
+                {(() => { const c = CREATORS.find((x) => x.name === current.creator); return c ? <Avatar size={40} photo={c.photo} /> : null; })()}
                 <span className="text-left"><span className="block text-sm font-bold text-white">{current.creator}</span><span className="block text-xs text-[var(--dim)]">Model</span></span>
               </a>
             </div>
@@ -3748,7 +3764,7 @@ export function App() {
               {listing.kind === "creator" && creatorInfo && (
                 <div className="mt-4">
                   <div className="flex flex-wrap items-center gap-4">
-                    <Avatar name={creatorInfo.name} g={creatorInfo.g} size={160} photo={creatorInfo.photo} />
+                    <Avatar size={160} photo={creatorInfo.photo} />
                     <div>
                       <p className="text-[13px] text-[var(--dim)]">{creatorInfo.videos} videos · {creatorInfo.followers} followers</p>
                     </div>
@@ -3891,7 +3907,7 @@ export function App() {
               <div className="no-scrollbar -mx-4 mt-4 flex gap-5 overflow-x-auto px-4 pb-1 [scroll-snap-type:x_mandatory] sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-6">
                 {CREATORS.filter((c) => c.videos > 0).slice(0, 12).map((c) => (
                   <div key={c.name} className="flex w-[160px] shrink-0 snap-start flex-col items-center text-center sm:w-auto">
-                    <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar name={c.name} g={c.g} size={160} photo={c.photo} /></a>
+                    <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar size={160} photo={c.photo} /></a>
                     <span className="mt-2 line-clamp-1 max-w-full text-sm font-bold text-white">{c.name}</span>
                     <span className="text-xs text-[var(--dim)]">{c.videos} videos</span>
                   </div>
@@ -4069,7 +4085,7 @@ export function App() {
             <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4">
               {modelSlice.map((c) => (
                 <div key={c.name} className="flex flex-col items-center text-center">
-                  <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar name={c.name} g={c.g} size={200} photo={c.photo} /></a>
+                  <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar size={200} photo={c.photo} /></a>
                   <span className="mt-2.5 text-sm font-bold text-white">{c.name}</span>
                   <span className="text-xs text-[var(--dim)]">{c.videos} videos</span>
                 </div>
@@ -4105,7 +4121,7 @@ export function App() {
               {follows.length === 0 ? <p className="mt-2 text-[var(--dim)]">No followed models.</p> : (
                 <div className="mt-3 flex flex-wrap gap-4">
                   {follows.map((name) => { const c = CREATORS.find((x) => x.name === name); return c ? (
-                    <a key={name}  href={routeForListing({ kind: "creator", name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name }); }} className="flex flex-col items-center gap-1.5 transition active:scale-95"><Avatar name={c.name} g={c.g} size={64} photo={c.photo} /><span className="max-w-[90px] text-center text-sm font-semibold text-white">{name}</span></a>
+                    <a key={name}  href={routeForListing({ kind: "creator", name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name }); }} className="flex flex-col items-center gap-1.5 transition active:scale-95"><Avatar size={64} photo={c.photo} /><span className="max-w-[90px] text-center text-sm font-semibold text-white">{name}</span></a>
                   ) : null; })}
                 </div>
               )}
