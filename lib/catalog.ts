@@ -55,6 +55,107 @@ export type Video = {
   hasRating: boolean;
 };
 
+/* Per-page view rows (2026-11-29): the shapes the /api/catalog
+   ?view= endpoints and the getHomePersonal / getLibrary / getListing
+   actions return, so a visitor downloads only the page they open.
+   CardVideo is everything a card renders plus the embed URL (the
+   card prefetch needs it); `age` / `duration` strings are derived
+   client-side with ageFromDays / fmtDur, and the `g` gradient is
+   computed client-side — none of them travel over the wire. */
+export type CardVideo = {
+  id: string;
+  title: string;
+  thumbnailUrl: string | null;
+  durationSec: number;
+  /* Numeric fields are always numbers on the wire (adminToVideo
+     coerces a missing value to 0 / 9999 / 0); whether the admin
+     actually provided the value travels in the has* flags, so the
+     client can hide a missing rating instead of showing "0%". */
+  views: number;
+  days: number;
+  rating: number;
+  hasViews: boolean;
+  hasDate: boolean;
+  hasRating: boolean;
+  category: string;
+  creator: string;
+  models: string[];
+  channel: string | null;
+  hd: boolean;
+  embedUrl: string | null;
+  /* Tags drive the thumbnail motif + the video page reads them before
+     videoQ merges; featured drives the FEATURED badge. Both ride
+     every card row (small per-card cost; per-page slices stay small). */
+  tags: string[];
+  featured: boolean;
+};
+
+export type CreatorRow = {
+  name: string;
+  videos: number;
+  followers: string;
+  photo: string | null;
+};
+
+/* ChannelRow.videos is a number (the effective catalog stores it as
+   a string; the wire shape normalises it). `g` is the channel's
+   gradient, carried here because the client needs it for the avatar. */
+export type ChannelRow = {
+  name: string;
+  videos: number;
+  creator: string;
+  g: [string, string];
+};
+
+/* FullVideo = CardVideo + the fields only the video page needs. */
+export type FullVideo = CardVideo & {
+  description: string | null;
+  seoDescription: string | null;
+  tags: string[];
+  seoTitle: string | null;
+};
+
+export function toCardVideo(v: Video): CardVideo {
+  return {
+    id: v.id,
+    title: v.title,
+    thumbnailUrl: v.thumbnailUrl,
+    durationSec: v.durationSec,
+    views: v.views,
+    days: v.days,
+    rating: v.rating,
+    hasViews: v.hasViews,
+    hasDate: v.hasDate,
+    hasRating: v.hasRating,
+    category: v.category,
+    creator: v.creator,
+    models: [...v.models],
+    channel: v.channel,
+    hd: v.hd,
+    embedUrl: v.embedUrl,
+    tags: [...v.tags],
+    featured: v.featured,
+  };
+}
+
+export function toFullVideo(v: Video): FullVideo {
+  return {
+    ...toCardVideo(v),
+    description: v.description,
+    seoDescription: v.seoDescription,
+    tags: [...v.tags],
+    seoTitle: v.seoTitle,
+  };
+}
+
+export function toCreatorRow(c: { name: string; videos: number; followers: string; photo: string | null }): CreatorRow {
+  return { name: c.name, videos: c.videos, followers: c.followers, photo: c.photo };
+}
+
+export function toChannelRow(c: { name: string; videos: string; creator: string; g: [string, string] }): ChannelRow {
+  return { name: c.name, videos: Number(c.videos) || 0, creator: c.creator, g: c.g };
+}
+
 export const fmtViews = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`;
 /* Relative time for a timestamp ("just now", "5 minutes ago", …) —

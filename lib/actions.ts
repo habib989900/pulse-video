@@ -17,6 +17,7 @@ import {
   deleteComment,
   deleteReport,
   getAdminPayload,
+  getEffective,
   invalidateSitemapCache,
   listComments,
   listInteractions,
@@ -29,6 +30,13 @@ import {
   type InteractionKind,
   type ReportRow,
 } from "./store.js";
+import {
+  buildLibraryView,
+  buildListingView,
+  buildPersonalView,
+  type ListingKind,
+  type PersonalSignals,
+} from "./views.js";
 
 const kindEnum = z.enum(["like", "save", "follow", "history", "dislike"]);
 
@@ -281,6 +289,95 @@ export const ACTIONS: Record<string, ActionDef> = {
     handler: async (args: { code: string }) => {
       if (!checkAdminCode(args.code)) return { admin: false, token: null };
       return { admin: true, token: issueAdminToken() };
+    },
+  },
+
+  /* Per-page views (2026-11-29): public reads over the warm
+     effective-catalog cache — no admin token needed. Array lengths
+     are capped to bound the work per request. */
+  getHomePersonal: {
+    request: z.object({
+      history: z.array(z.string().min(1).max(120)).max(500).default([]),
+      likes: z.array(z.string().min(1).max(120)).max(500).default([]),
+      saves: z.array(z.string().min(1).max(120)).max(500).default([]),
+      follows: z.array(z.string().min(1).max(120)).max(500).default([]),
+    }),
+    handler: async (args: PersonalSignals) => {
+      const eff = await getEffective();
+      return buildPersonalView(eff, args);
+    },
+  },
+
+  getLibrary: {
+    request: z.object({
+      ids: z.array(z.string().min(1).max(120)).max(500).default([]),
+      names: z.array(z.string().min(1).max(120)).max(500).default([]),
+    }),
+    handler: async (args: { ids: string[]; names: string[] }) => {
+      const eff = await getEffective();
+      return buildLibraryView(eff, args.ids, args.names);
+    },
+  },
+
+  getListing: {
+    /* Hide-watched variant of the listing GET: same params +
+       watchedIds in the body. Used ONLY when Hide watched is ON (the
+       common case stays on the cached GET). The optional
+       history/likes/saves/follows let the "Recommended" feed stay
+       personalised — without them it scores like a fresh viewer's. */
+    request: z.object({
+      kind: z.string().max(20),
+      slug: z.string().max(500),
+      sort: z.string().max(30).optional(),
+      page: z.number().int().min(1).max(10000).optional(),
+      len: z.string().max(30).optional(),
+      quality: z.string().max(30).optional(),
+      added: z.string().max(30).optional(),
+      incl: z.array(z.string().max(120)).max(200).optional(),
+      excl: z.array(z.string().max(120)).max(200).optional(),
+      period: z.string().max(10).optional(),
+      watchedIds: z.array(z.string().min(1).max(120)).max(500).default([]),
+      history: z.array(z.string().min(1).max(120)).max(500).default([]),
+      likes: z.array(z.string().min(1).max(120)).max(500).default([]),
+      saves: z.array(z.string().min(1).max(120)).max(500).default([]),
+      follows: z.array(z.string().min(1).max(120)).max(500).default([]),
+    }),
+    handler: async (args: {
+      kind: string;
+      slug: string;
+      sort?: string;
+      page?: number;
+      len?: string;
+      quality?: string;
+      added?: string;
+      incl?: string[];
+      excl?: string[];
+      period?: string;
+      watchedIds: string[];
+      history: string[];
+      likes: string[];
+      saves: string[];
+      follows: string[];
+    }) => {
+      const kinds: ListingKind[] = ["search", "tag", "category", "creator", "channel", "feed"];
+      if (!(kinds as string[]).includes(args.kind)) {
+        throw Object.assign(new Error(`Unknown listing kind: ${args.kind}`), { status: 400 });
+      }
+      const eff = await getEffective();
+      return buildListingView(eff, {
+        kind: args.kind as ListingKind,
+        slug: args.slug,
+        sort: args.sort,
+        page: args.page,
+        len: args.len,
+        quality: args.quality,
+        added: args.added,
+        incl: args.incl,
+        excl: args.excl,
+        period: args.period,
+        watchedIds: args.watchedIds,
+        personal: { history: args.history, likes: args.likes, saves: args.saves, follows: args.follows },
+      });
     },
   },
 

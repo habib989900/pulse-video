@@ -3,7 +3,7 @@
 // Previously the vercel.json catch-all rewrite served the SPA HTML
 // for this path. The rewrites in vercel.json now route /robots.txt
 // here (before the catch-all). Content is the same builder the
-// in-app #/robots.txt view uses (see lib/seo.ts).
+// in-app /files/robots.txt view uses (see lib/seo.ts).
 //
 // Speed round, item 3: robots.txt is built from nothing but the
 // request origin (no store read, ~100 bytes), so it needs no Blob

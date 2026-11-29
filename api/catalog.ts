@@ -19,30 +19,158 @@
 // getAdminState, so the admin sees changes immediately). The client
 // falls back to the POST on any failure, so this endpoint failing
 // never breaks the site.
+//
+// Per-page views (2026-11-29): `?view=` returns only the slice the
+// page needs (home ~40 KB, listing ~5 KB, video ~10 KB), built from
+// the warm effective-catalog cache (getEffective, lib/store.ts), so
+// a warm view request is a Blob head() + a slice. Bare GET (no
+// `view`) keeps returning the full slim catalog exactly as before,
+// for visitors with old cached JS.
 
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getAdminPayload } from "../lib/store.js";
+import { getAdminPayload, getEffective, getEffectiveAdmin } from "../lib/store.js";
 import { parseAdminState, toSlimAdminState } from "../lib/catalog.js";
+import {
+  buildCategoriesView,
+  buildChannelsView,
+  buildHomeView,
+  buildListingView,
+  buildModelsView,
+  buildSiteView,
+  buildSuggestView,
+  buildTagsView,
+  buildVideoView,
+  type ListingKind,
+} from "../lib/views.js";
 
 export const config = { maxDuration: 10 };
 
 const CACHE_CONTROL = "public, max-age=60, s-maxage=60, stale-while-revalidate=86400";
+
+const LISTING_KINDS: ListingKind[] = ["search", "tag", "category", "creator", "channel", "feed"];
+
+function qStr(req: VercelRequest, key: string, fallback = ""): string {
+  const v = req.query[key];
+  if (Array.isArray(v)) return v[0] ?? fallback;
+  return typeof v === "string" ? v : fallback;
+}
+
+function qInt(req: VercelRequest, key: string, fallback: number, min: number, max: number): number {
+  const n = parseInt(qStr(req, key, ""), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+/* incl/excl arrive as repeated params (?incl=A&incl=B) or one
+   comma-separated param (?incl=A,B) — accept both. */
+function qArr(req: VercelRequest, key: string): string[] {
+  const v = req.query[key];
+  const raw = Array.isArray(v) ? v : typeof v === "string" ? [v] : [];
+  return raw.flatMap((s) => s.split(",")).map((s) => s.trim()).filter(Boolean);
+}
+
+function sendJson(res: VercelResponse, status: number, body: unknown): void {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", CACHE_CONTROL);
+  res.setHeader("CDN-Cache-Control", CACHE_CONTROL);
+  res.status(status).json(body);
+}
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
-  let payload: string | null = null;
+  const view = qStr(req, "view", "");
+  if (!view) {
+    let payload: string | null = null;
+    try {
+      const saved = await getAdminPayload();
+      if (saved) payload = JSON.stringify(toSlimAdminState(parseAdminState(saved)));
+    } catch (err) {
+      console.error("[catalog]", err instanceof Error ? err.message : err);
+      return res.status(500).json({ error: "Could not load catalog" });
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", CACHE_CONTROL);
+    res.setHeader("CDN-Cache-Control", CACHE_CONTROL);
+    return res.status(200).json({ payload });
+  }
+
   try {
-    const saved = await getAdminPayload();
-    if (saved) payload = JSON.stringify(toSlimAdminState(parseAdminState(saved)));
+    switch (view) {
+      case "site": {
+        const [eff, admin] = await Promise.all([getEffective(), getEffectiveAdmin()]);
+        return sendJson(res, 200, buildSiteView(eff, admin));
+      }
+      case "home": {
+        const eff = await getEffective();
+        const chip = qStr(req, "chip", "All") || "All";
+        const latestCount = qInt(req, "latestCount", 6, 1, 200);
+        return sendJson(res, 200, buildHomeView(eff, chip, latestCount));
+      }
+      case "listing": {
+        const kind = qStr(req, "kind", "") as ListingKind;
+        if (!LISTING_KINDS.includes(kind)) return sendJson(res, 400, { error: "Unknown listing kind" });
+        const eff = await getEffective();
+        return sendJson(
+          res,
+          200,
+          buildListingView(eff, {
+            kind,
+            slug: qStr(req, "slug", ""),
+            sort: qStr(req, "sort", ""),
+            page: qInt(req, "page", 1, 1, 10000),
+            len: qStr(req, "len", ""),
+            quality: qStr(req, "quality", ""),
+            added: qStr(req, "added", ""),
+            incl: qArr(req, "incl"),
+            excl: qArr(req, "excl"),
+            period: qStr(req, "period", "all"),
+          }),
+        );
+      }
+      case "video": {
+        const id = qStr(req, "id", "");
+        if (!id) return sendJson(res, 400, { error: "Missing video id" });
+        const eff = await getEffective();
+        const viewData = buildVideoView(eff, id);
+        if (!viewData) return sendJson(res, 404, { error: "Video not found" });
+        return sendJson(res, 200, viewData);
+      }
+      case "models": {
+        const eff = await getEffective();
+        return sendJson(
+          res,
+          200,
+          buildModelsView(eff, qStr(req, "letter", "Popular") || "Popular", qInt(req, "page", 1, 1, 10000)),
+        );
+      }
+      case "categories": {
+        const eff = await getEffective();
+        return sendJson(res, 200, buildCategoriesView(eff));
+      }
+      case "channels": {
+        const eff = await getEffective();
+        return sendJson(
+          res,
+          200,
+          buildChannelsView(eff, qStr(req, "q", ""), qInt(req, "page", 1, 1, 10000)),
+        );
+      }
+      case "tags": {
+        const eff = await getEffective();
+        return sendJson(res, 200, buildTagsView(eff, qStr(req, "letter", "Popular") || "Popular"));
+      }
+      case "suggest": {
+        const eff = await getEffective();
+        return sendJson(res, 200, buildSuggestView(eff, qStr(req, "q", "")));
+      }
+      default:
+        return sendJson(res, 400, { error: `Unknown view: ${view}` });
+    }
   } catch (err) {
-    console.error("[catalog]", err instanceof Error ? err.message : err);
+    console.error("[catalog]", view, err instanceof Error ? err.message : err);
     return res.status(500).json({ error: "Could not load catalog" });
   }
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Cache-Control", CACHE_CONTROL);
-  res.setHeader("CDN-Cache-Control", CACHE_CONTROL);
-  return res.status(200).json({ payload });
 }

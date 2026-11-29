@@ -22,9 +22,10 @@
 // Local development (no Blob token, not on Vercel): the same two
 // documents are kept as JSON files under .vercel-data/ (gitignored).
 
-import { get, put } from "@vercel/blob";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { get, head, put } from "@vercel/blob";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { buildEffective, parseAdminState, type AdminState } from "./catalog.js";
 
 export type InteractionKind = "like" | "save" | "follow" | "history" | "dislike";
 
@@ -316,4 +317,114 @@ export async function resetAdminPayload(): Promise<void> {
     contentType: "application/json",
     token,
   });
+}
+
+/* ---- Warm effective-catalog cache (per-page loading, 2026-11-29) ----
+   Every per-page view is a slice of the effective catalog, but
+   building it means re-reading + re-parsing the ~3.8 MB admin payload
+   and running buildEffective (O(n^2) creator counts) — ~1-4 s per
+   request. This module-level cache holds the built effective catalog
+   (plus the parsed admin state, for the site view's texts/ads/SEO)
+   keyed by the stored document's version, so a warm view request is
+   a metadata check + a slice (~10 ms).
+
+   The version key comes from a Blob `head()` (uploadedAt + size;
+   an admin save `put`s a new blob, so uploadedAt changes and the
+   cache invalidates) when a Blob token is set, and from the local
+   file's mtime + size in local mode (no token, not on Vercel).
+   head() is never called without a token. A cached entry is reused
+   only when the version matches AND it was built < 60 s ago. If
+   head() throws (blob missing / transient), a cached entry is served
+   stale instead of rebuilding on every request; a read/parse/build
+   failure likewise serves the cached entry when one exists, and only
+   throws when there is nothing to serve. Concurrent loads share one
+   in-flight promise, so two callers never build twice.
+
+   This lives in store.ts, not catalog.ts, on purpose: catalog.ts is
+   imported by the Vite client and must stay pure TypeScript (no
+   Node APIs, no Blob SDK), while this cache needs node:fs and
+   @vercel/blob. Behavior is exactly what the design specifies. */
+export type EffectiveCatalog = ReturnType<typeof buildEffective>;
+
+interface EffectiveCacheEntry {
+  key: string;
+  eff: EffectiveCatalog;
+  admin: AdminState;
+  builtAt: number; // ms epoch
+}
+
+let effectiveCache: EffectiveCacheEntry | null = null;
+
+/* In-flight dedup: concurrent view requests (e.g. api/catalog.ts's
+   site view calling getEffective() + getEffectiveAdmin() together)
+   share one load instead of each doing their own head() + read +
+   parse + buildEffective. */
+let effectiveInflight: Promise<EffectiveCacheEntry> | null = null;
+
+async function loadEffectiveInner(): Promise<EffectiveCacheEntry> {
+  const local = localDir();
+  const token = blobToken();
+  let key: string | null = null;
+  let headFailed = false;
+  if (!local && token) {
+    try {
+      const meta = await head(ADMIN_STATE_PATH, { token });
+      key = `${meta.uploadedAt.getTime()}:${meta.size}`;
+    } catch (err) {
+      /* A failed head() cannot prove the stored catalog changed, so
+         the request falls back to the last built entry below instead
+         of paying a full re-read on every request — and a rebuilt
+         entry stored under an unmatchable key can never be reused. */
+      headFailed = true;
+      console.warn("[store] admin-state head() failed, serving cached catalog:", err instanceof Error ? err.message : err);
+    }
+  } else if (local) {
+    try {
+      const st = await stat(path.join(local, "admin-state.json"));
+      key = `${Math.floor(st.mtimeMs)}:${st.size}`;
+    } catch {
+      // No local file yet: the default (empty) catalog, keyed as missing.
+      key = "missing:0";
+    }
+  }
+  const now = Date.now();
+  if (headFailed && effectiveCache) return effectiveCache;
+  if (key !== null && effectiveCache && effectiveCache.key === key && now - effectiveCache.builtAt < 60_000) {
+    return effectiveCache;
+  }
+  /* A read/parse/build failure must not 500 every view while a usable
+     catalog is already cached — serve the stale entry and log, and
+     only throw when there is nothing to serve at all. */
+  try {
+    const payload = await getAdminPayload();
+    const admin = parseAdminState(payload);
+    const eff = buildEffective(admin);
+    effectiveCache = { key: key ?? `rebuilt:${now}`, eff, admin, builtAt: now };
+    return effectiveCache;
+  } catch (err) {
+    console.error("[store] effective catalog rebuild failed, serving cached catalog:", err instanceof Error ? err.message : err);
+    if (effectiveCache) return effectiveCache;
+    throw err;
+  }
+}
+
+async function loadEffective(): Promise<EffectiveCacheEntry> {
+  if (effectiveInflight) return effectiveInflight;
+  const p = loadEffectiveInner().finally(() => {
+    if (effectiveInflight === p) effectiveInflight = null;
+  });
+  effectiveInflight = p;
+  return p;
+}
+
+/** The warm effective catalog (buildEffective output). */
+export async function getEffective(): Promise<EffectiveCatalog> {
+  return (await loadEffective()).eff;
+}
+
+/** The parsed admin state behind the cached effective catalog —
+    texts, buttons, SEO and ads for the site view — from the same
+    cached entry, so the site view pays no second parse. */
+export async function getEffectiveAdmin(): Promise<AdminState> {
+  return (await loadEffective()).admin;
 }

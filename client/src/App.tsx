@@ -1,9 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type ViewerState } from "./api";
+import { api, type CardVideo, type CreatorRow, type ViewerState } from "./api";
 import { cardThumbUrl, fullThumbUrl, previewUrlFor } from "./thumb";
 import {
-  buildEffective, buildRobotsTxt, buildSitemapXml, cleanDesc, fmtDur, fmtViews, isVideoFileUrl,
+  cleanDesc, DEFAULT_ADS, DEFAULT_BUTTONS, DEFAULT_SEO, DEFAULT_TEXTS, fmtDur, fmtViews, isVideoFileUrl,
   isoDateFromDays, isoDuration, parseAdminState, publicUrl, resolveEmbed, slugify, timeAgo,
 } from "../../lib/catalog";
 import type { AdCreative, AdminState, Video } from "../../lib/catalog";
@@ -182,7 +182,7 @@ const TAG_GLYPHS: Record<string, string[]> = {
 };
 
 function Motif({ v, big }: { v: Video; big?: boolean }) {
-  const paths = TAG_GLYPHS[v.tags[0] ?? ""] ?? MOTIFS[v.category] ?? MOTIF_FALLBACK;
+  const paths = TAG_GLYPHS[(v.tags ?? [])[0] ?? ""] ?? MOTIFS[v.category] ?? MOTIF_FALLBACK;
   const seed = v.id.split("").reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
   const cx = 18 + (seed % 60);
   const cy = 14 + (seed % 30);
@@ -1924,7 +1924,74 @@ const routeForVideo = (v: Video): string => `/video/${v.id}`;
 const pageHref = (p: number): string => p <= 1 ? window.location.pathname : `${window.location.pathname}?page=${p}`;
 type Filters = { len: string; quality: string; added: string; incl: string[]; excl: string[] };
 const NO_FILTERS: Filters = { len: "Any", quality: "Any", added: "Any time", incl: [], excl: [] };
-const PAGE_SIZE = 12;
+
+/* Per-page loading (2026-11-29): the client no longer downloads the
+   whole catalog. Each view fetches only its own rows as CardVideo and
+   converts them here to the full Video the cards/player already render.
+   ageFromDays and gradientFor are verbatim copies of the (unexported)
+   helpers in lib/catalog.ts — lib/ is owned by the server side of this
+   refactor, and the client needs them to rebuild the derived fields. */
+const CARD_GRADIENTS: [string, string][] = [
+  ["#0ea5e9", "#6366f1"], ["#f59e0b", "#ef4444"], ["#10b981", "#0ea5e9"], ["#8b5cf6", "#ec4899"],
+  ["#f97316", "#facc15"], ["#06b6d4", "#22c55e"], ["#e11d48", "#7c3aed"], ["#334155", "#0ea5e9"],
+];
+const cardGradientFor = (seed: string): [string, string] => {
+  let h = 7;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;
+  return CARD_GRADIENTS[Math.abs(h) % CARD_GRADIENTS.length] as [string, string];
+};
+const ageFromDays = (d: number) =>
+  d <= 0 ? "12 hours ago" : d === 1 ? "1 day ago" : d < 30 ? `${d} days ago` : d < 60 ? "1 month ago" : d < 365 ? `${Math.floor(d / 30)} months ago` : d < 730 ? "1 year ago" : `${Math.floor(d / 365)} years ago`;
+/* A server CardVideo row -> the full Video the cards, player and SEO
+   effects render. Numeric fields are always numbers on the wire (the
+   server coerces a missing value to 0 / 9999 / 0), so the
+   hasViews/hasDate/hasRating flags are what hide a missing rating
+   instead of showing "0%". A stale edge-cached response without the
+   flags falls back to the old null checks. */
+function toVideo(c: CardVideo): Video {
+  const hasViews = c.hasViews ?? c.views != null;
+  const hasDate = c.hasDate ?? c.days != null;
+  const hasRating = c.hasRating ?? c.rating != null;
+  const views = c.views ?? 0;
+  const days = c.days ?? 9999;
+  const rating = c.rating ?? 0;
+  return {
+    id: c.id,
+    title: c.title,
+    duration: fmtDur(c.durationSec ?? 0),
+    durationSec: c.durationSec ?? 0,
+    views,
+    age: hasDate ? ageFromDays(days) : "",
+    days,
+    rating,
+    hd: !!c.hd,
+    category: c.category || "Uncategorized",
+    tags: c.tags ?? [],
+    creator: c.creator || "",
+    models: c.models ?? [],
+    g: cardGradientFor(c.id + (c.title ?? "")),
+    embedUrl: c.embedUrl ?? null,
+    description: null,
+    thumbnailUrl: c.thumbnailUrl ?? null,
+    seoTitle: null,
+    seoDescription: null,
+    featured: !!c.featured,
+    badgeNew: false,
+    channel: c.channel ?? null,
+    custom: true,
+    hasViews,
+    hasDate,
+    hasRating,
+  };
+}
+/* The video page's FullVideo carries the description/SEO text too. */
+function toFullVideo(c: CardVideo & { description?: string | null; seoDescription?: string | null; seoTitle?: string | null }): Video {
+  const v = toVideo(c);
+  v.description = c.description ?? null;
+  v.seoDescription = c.seoDescription ?? null;
+  v.seoTitle = c.seoTitle ?? null;
+  return v;
+}
 
 
 
@@ -1944,6 +2011,9 @@ export function App() {
   const [tab, setTab] = useState<Tab>("home");
   const [drawer, setDrawer] = useState(false);
   const [query, setQuery] = useState("");
+  /* Debounced search text for the suggestions query (200 ms): the
+     650 ms auto-navigation below still reads the raw query. */
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [suggOpen, setSuggOpen] = useState(false);
   /* Search bar: collapsed on phones until the search icon is tapped
      (like the reference site's mobile header); always visible on
@@ -2009,8 +2079,18 @@ export function App() {
   const [modelPage, setModelPage] = useState(1);
   const [channelPage, setChannelPage] = useState(1);
   const [channelQuery, setChannelQuery] = useState("");
+  /* Debounced channels search text (200 ms, same as the search
+     suggestions): without this every keystroke fires a request. */
+  const [debouncedChannelQuery, setDebouncedChannelQuery] = useState("");
   const [latestCount, setLatestCount] = useState(6);
   const [current, setCurrent] = useState<Video | null>(null);
+  /* Direct /video/<id> load: the id comes from the URL before any card
+     was clicked, so videoQ (below) fetches it and current is set from
+     the response. */
+  const [videoId, setVideoId] = useState<string | null>(null);
+  /* First home reveal only: once the staggered pv-reveal has played
+     through, later returns to home render the sections plain. */
+  const [hasRevealed, setHasRevealed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -2069,11 +2149,11 @@ export function App() {
   useEffect(() => { setListPeriod("all"); }, [listing]);
   const [searchDraft, setSearchDraft] = useState("");
   const [notFound, setNotFound] = useState(false);
-  /* Route waiting on the admin catalog: a direct link to an imported
-     video (or category/model/channel/tag) cannot resolve until
-     getAdminState returns. While it is still loading the page shows a
-     spinner instead of a 404 — the old behaviour flashed "Page not
-     found" for ~15–20 s on cold starts before the re-resolve landed. */
+  /* Route waiting on its view query: a direct link to a video or a
+     taxonomy page cannot resolve until videoQ / listingQ answers.
+     While it is still loading the page shows a spinner instead of a
+     404 — the old behaviour flashed "Page not found" for ~15–20 s on
+     cold starts before the re-resolve landed. */
   const [routePending, setRoutePending] = useState(false);
   const [historyView, setHistoryView] = useState(false);
   const [adminView, setAdminView] = useState(false);
@@ -2130,42 +2210,281 @@ export function App() {
   const loadTimer = useRef<number | undefined>(undefined);
   const searchTimer = useRef<number | undefined>(undefined);
 
+  /* Live current/listing for applyRoute (below): the mount effect's
+     closure is the first render's, and nav() calls applyRoute in the
+     same tick as the state setters — so the navigation functions also
+     write these refs synchronously (openVideo/openListing/goTab), and
+     every render re-syncs them from state. Declared here, after the
+     current/listing state above (a const read before its declaration
+     would crash the render — tsc does not catch that). */
+  const currentIdRef = useRef<string | null>(null);
+  currentIdRef.current = current?.id ?? null;
+  const listingRef = useRef<Listing | null>(null);
+  listingRef.current = listing;
+
   const stateQ = useQuery({ queryKey: ["state"], queryFn: () => api.getState(), staleTime: 5 * 60_000, refetchOnWindowFocus: false });
 
-  /* Admin-managed content: the saved admin state merged over the built-in
-     catalog. These local names shadow the module-level catalog constants
-     everywhere inside the component, so every list, count and page renders
-     the effective (admin-aware) data. */
-  const adminQ = useQuery({ queryKey: ["admin"], queryFn: () => api.getCatalog(), staleTime: 10 * 60_000, refetchOnWindowFocus: false });
-  /* The admin panel (and the video-page description) need the FULL payload:
-     slim drops descriptions, so saving from slim state would persist them
-     as null. The full query loads lazily, only when the panel is open or
-     a video page is showing. */
-  const adminFullQ = useQuery({ queryKey: ["admin-full"], queryFn: () => api.getAdminState({}), enabled: adminView || current !== null, staleTime: 10 * 60_000, refetchOnWindowFocus: false });
-  const adminState = useMemo(() => parseAdminState(adminFullQ.data?.payload ?? adminQ.data?.payload), [adminQ.data, adminFullQ.data]);
-  const eff = useMemo(() => buildEffective(adminState), [adminState]);
-  const VIDEOS = eff.videos;
-  const CATEGORIES = eff.categories;
-  const CREATORS = eff.creators;
-  const CHANNELS = eff.channels;
-  const TAGS = eff.tags;
-  const byId = (id: string) => VIDEOS.find((v) => v.id === id);
-  /* The hash-routing effect is registered once on mount, so its applyRoute
-     closure would forever see the first render's catalog (from before the
-     admin state finished loading). Route lookups therefore read through
-     this ref, which always holds the latest effective data. */
-  const effRef = useRef(eff);
-  effRef.current = eff;
-  const texts = adminState.texts;
-  const ads = adminState.ads;
-  const seo = adminState.seo;
-  const btnLabel = (id: string, fallback: string) => adminState.buttons.find((b) => b.id === id)?.label || fallback;
+  /* Per-page loading (2026-11-29): the public site no longer downloads
+     the whole catalog. Site-wide text/ads/SEO come from siteQ; every
+     view fetches only its own rows (homeQ, listingQ, videoQ, … below).
+     The admin panel alone still loads the full state (adminFullQ), and
+     only when it is open. */
+  const siteQ = useQuery({
+    queryKey: ["site"],
+    queryFn: () => api.getSite(),
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  /* The admin panel (and only the panel) needs the FULL payload:
+     slim drops descriptions, so saving from slim state would persist
+     them as null. It loads lazily, only when the panel is open. */
+  const adminFullQ = useQuery({ queryKey: ["admin-full"], queryFn: () => api.getAdminState({}), enabled: adminView, staleTime: 10 * 60_000, refetchOnWindowFocus: false });
+  /* parseAdminState(null) is the built-in defaults — fine here: the
+     panel gates on adminFullQ.isSuccess, so these defaults are never
+     rendered or saved from. */
+  const adminState = useMemo(() => parseAdminState(adminFullQ.data?.payload ?? null), [adminFullQ.data]);
+  const texts = siteQ.data?.texts ?? DEFAULT_TEXTS;
+  const ads = siteQ.data?.ads ?? DEFAULT_ADS;
+  const seo = siteQ.data?.seo ?? DEFAULT_SEO;
+  const siteButtons = siteQ.data?.buttons ?? DEFAULT_BUTTONS;
+  const btnLabel = (id: string, fallback: string) => siteButtons.find((b) => b.id === id)?.label || fallback;
+  /* Category names/counts for the drawer, the filters drawer, the 404
+     page and the home "All N" link. */
+  const siteCategories = siteQ.data?.categories ?? [];
   const likes = stateQ.data?.likes ?? [];
   const saves = stateQ.data?.saves ?? [];
   const follows = stateQ.data?.follows ?? [];
   const history = stateQ.data?.history ?? [];
   const dislikes = stateQ.data?.dislikes ?? [];
 
+  /* ---- Per-view queries (all staleTime 10 min, no refetch on focus).
+     placeholderData keeps the previous page/chip/letter visible while
+     the next one loads, instead of flashing the skeleton. ---- */
+  const homeQ = useQuery({
+    queryKey: ["home", chip, latestCount],
+    queryFn: () => api.getHome({ chip, latestCount }),
+    enabled: tab === "home" && !listing && !current,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: (prev) => prev,
+  });
+  const personalQ = useQuery({
+    queryKey: ["personal", history, likes, saves, follows],
+    queryFn: () => api.getHomePersonal({ history, likes, saves, follows }),
+    enabled: tab === "home" && !listing && !current && !!stateQ.data,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  /* The slug the listing query carries: the URL slug for taxonomy
+     (slugify round-trips the fromSlug name), the raw query for search. */
+  const listingSlug = (l: Listing) => (l.kind === "search" ? l.name : slugify(l.name));
+  /* The Recommended feed is scored from this browser's own signals,
+     so its query key carries them — a like/follow must refetch it. */
+  const isRecommendedFeed = listing?.kind === "feed" && listing?.name === "Recommended";
+  const listingQ = useQuery({
+    queryKey: ["listing", listing?.kind ?? "", listing ? listingSlug(listing) : "", sortBy, listPage, appliedFilters, listPeriod, hideWatched, hideWatched ? history : [], isRecommendedFeed ? [history, likes, saves, follows] : []],
+    queryFn: () => {
+      const l = listing;
+      if (!l) throw new Error("No listing");
+      const base = { kind: l.kind, slug: listingSlug(l), sort: sortBy, page: listPage, len: appliedFilters.len, quality: appliedFilters.quality, added: appliedFilters.added, incl: appliedFilters.incl, excl: appliedFilters.excl, period: listPeriod };
+      /* Hide watched is per-viewer, and the Recommended feed is scored
+         from this browser's signals — neither can ride a cached GET,
+         so both use the POST variant with the same params. */
+      const personal = l.kind === "feed" && l.name === "Recommended";
+      return hideWatched || personal
+        ? api.getListingPost({ ...base, watchedIds: hideWatched ? history : [], ...(personal ? { history, likes, saves, follows } : {}) })
+        : api.getListing(base);
+    },
+    enabled: !!listing && !current,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    /* Keep the previous listing visible while the next one loads —
+       but ONLY when the listing itself is the same (a page/sort/
+       filter change). Navigating category A -> B must not briefly
+       show A's videos/total under B's heading, so a different
+       kind+slug gets no placeholder (the skeleton shows instead). */
+    placeholderData: (prev, prevQuery) => {
+      const k = prevQuery?.queryKey;
+      return Array.isArray(k) && k[1] === listing?.kind && k[2] === (listing ? listingSlug(listing) : "") ? prev : undefined;
+    },
+  });
+  const videoQ = useQuery({
+    queryKey: ["video", videoId ?? ""],
+    queryFn: () => {
+      if (!videoId) throw new Error("No video");
+      return api.getVideo({ id: videoId });
+    },
+    enabled: videoId !== null,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  /* Direct load (/video/<id>): current arrives from videoQ. In-app
+     navigation already set current from the clicked card, so the
+     response only merges the full details (description/tags/seo),
+     guarded by id so a late response never overwrites another video. */
+  useEffect(() => {
+    const d = videoQ.data;
+    if (!d || !d.video || d.video.id !== videoId) return;
+    const full = d.video;
+    setCurrent((prev) => {
+      if (prev && prev.id === full.id) {
+        return { ...prev, description: full.description ?? prev.description, seoDescription: full.seoDescription ?? prev.seoDescription, seoTitle: full.seoTitle ?? prev.seoTitle, tags: full.tags.length ? full.tags : prev.tags };
+      }
+      return toFullVideo(full);
+    });
+    setRoutePending(false);
+  }, [videoQ.data, videoId]);
+  /* A video id the server does not know is a real 404 (unknown id
+     answers 404, or a 200 with no video). Any other failure keeps the
+     route-loading screen, whose Retry refetches videoQ. */
+  useEffect(() => {
+    if (!videoId) return;
+    if (videoQ.isError) {
+      const msg = videoQ.error instanceof Error ? videoQ.error.message : "";
+      if (/404/.test(msg)) { setNotFound(true); setRoutePending(false); }
+    } else if (videoQ.isSuccess && !videoQ.data?.video) {
+      setNotFound(true); setRoutePending(false);
+    }
+  }, [videoQ.isError, videoQ.isSuccess, videoQ.data, videoQ.error, videoId]);
+  /* A listing slug the server cannot resolve (exists:false) is a real
+     404; otherwise the canonical name from the server replaces the
+     fromSlug name (shown briefly on direct loads only; search keeps
+     the typed query). The slugify guard keeps a late response for one
+     listing from renaming another. The effect skips placeholder data:
+     on navigation the previous listing's {exists:false} would 404 the
+     current listing, so the exists check runs only on fresh data — and
+     it runs BEFORE the slugify guard, so a listing whose canonical
+     name slugifies differently from the fromSlug name (notably
+     non-Latin names) cannot hang on the route-loading screen. */
+  useEffect(() => {
+    const d = listingQ.data;
+    if (!d || !listing || listingQ.isPlaceholderData) return;
+    if (d.exists === false) { setNotFound(true); setRoutePending(false); return; }
+    if (slugify(d.name) !== slugify(listing.name)) return;
+    setRoutePending(false);
+    if (listing.kind !== "search" && d.name !== listing.name) setListing((prev) => (prev ? { ...prev, name: d.name } : prev));
+  }, [listingQ.data, listingQ.isPlaceholderData]);
+  const modelsQ = useQuery({
+    queryKey: ["models", modelLetter, modelPage],
+    queryFn: () => api.getModels({ letter: modelLetter, page: modelPage }),
+    enabled: tab === "creators",
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: (prev) => prev,
+  });
+  const categoriesQ = useQuery({
+    queryKey: ["categories"],
+    queryFn: () => api.getCategories(),
+    enabled: tab === "categories",
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const channelsQ = useQuery({
+    queryKey: ["channels", debouncedChannelQuery, channelPage],
+    queryFn: () => api.getChannels({ q: debouncedChannelQuery, page: channelPage }),
+    enabled: tab === "channels",
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: (prev) => prev,
+  });
+  const tagsQ = useQuery({
+    queryKey: ["tags", letter],
+    queryFn: () => api.getTags({ letter }),
+    enabled: tab === "tags",
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: (prev) => prev,
+  });
+  /* Search suggestions, debounced 200 ms so each keystroke does not
+     fire a request; the 650 ms auto-navigation below still reads the
+     raw query and is unchanged. No placeholderData: typing a new
+     search must not keep showing the previous query's suggestions. */
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) { setDebouncedQuery(""); return; }
+    const t = window.setTimeout(() => setDebouncedQuery(q), 200);
+    return () => window.clearTimeout(t);
+  }, [query]);
+  /* Channels search, debounced the same 200 ms (fix 14). */
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedChannelQuery(channelQuery), 200);
+    return () => window.clearTimeout(t);
+  }, [channelQuery]);
+  const suggestQ = useQuery({
+    queryKey: ["suggest", debouncedQuery],
+    queryFn: () => api.getSuggest({ q: debouncedQuery }),
+    enabled: debouncedQuery.length >= 2 && suggOpen,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  /* Profile / History rows + creator photos, by id and by name. The
+     video page enables it too, for the open video's creator photo.
+     ids/names are memoised so the key is stable. */
+  const libraryIds = useMemo(() => Array.from(new Set([...history, ...likes, ...saves])), [history, likes, saves]);
+  const libraryNames = useMemo(() => Array.from(new Set([...follows, ...(current ? [current.creator] : [])].filter(Boolean))), [follows, current]);
+  const libraryQ = useQuery({
+    queryKey: ["library", libraryIds, libraryNames],
+    queryFn: () => api.getLibrary({ ids: libraryIds, names: libraryNames }),
+    enabled: (tab === "profile" || historyView || current !== null) && !!stateQ.data,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const libraryById = useMemo(() => {
+    const m = new Map<string, Video>();
+    for (const c of libraryQ.data?.videos ?? []) m.set(c.id, toVideo(c));
+    return m;
+  }, [libraryQ.data]);
+  const libraryCreators = useMemo(() => {
+    const m = new Map<string, CreatorRow>();
+    for (const c of libraryQ.data?.creators ?? []) m.set(c.name, c);
+    return m;
+  }, [libraryQ.data]);
+  /* File preview (/files/sitemap.xml, /files/robots.txt): the real
+     files from the server, fetched as text — the client no longer
+     holds the catalog to build them from. */
+  const fileTextQ = useQuery({
+    queryKey: ["siteFile", fileView],
+    queryFn: async () => {
+      const path = fileView === "sitemap" ? "/sitemap.xml" : "/robots.txt";
+      const res = await fetch(path);
+      if (!res.ok) throw new Error(`file ${res.status}`);
+      return res.text();
+    },
+    enabled: fileView !== null,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  /* URL counts for the sitemap preview, counted from the XML itself. */
+  const fileCounts = useMemo(() => {
+    const text = fileTextQ.data ?? "";
+    if (fileView !== "sitemap" || !text) return null;
+    const locs = [...text.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1] ?? "");
+    const has = (re: RegExp) => (u: string) => re.test(u);
+    return {
+      total: locs.length,
+      videos: locs.filter(has(/\/video\//)).length,
+      categories: locs.filter(has(/\/categories\//)).length,
+      creators: locs.filter(has(/\/models\//)).length,
+      channels: locs.filter(has(/\/channels\//)).length,
+      tags: locs.filter(has(/\/tag\//)).length,
+    };
+  }, [fileTextQ.data, fileView]);
+  /* pv-reveal plays once: when the home data first loads, the
+     staggered fade (longest delay 720 ms + 500 ms duration) runs;
+     ~1.25 s later the flag clears the animation so every later
+     return to home is instant. */
+  const revealedRef = useRef(false);
+  useEffect(() => {
+    if (!homeQ.isSuccess || revealedRef.current) return;
+    /* The ref is set inside the timer, not before it: if isSuccess
+       flips true -> false inside the 1,250 ms window (e.g. an
+       admin-save refetch errors), the cleanup kills the timer and the
+       effect must be able to re-arm — setting the ref early would
+       leave hasRevealed false forever and replay the animation on
+       every return home. */
+    const t = window.setTimeout(() => { revealedRef.current = true; setHasRevealed(true); }, 1250);
+    return () => window.clearTimeout(t);
+  }, [homeQ.isSuccess]);
   /* ---- Admin save honesty + stale-panel tracking (A4/A23/A1/A12) ---- */
   const [saveError, setSaveError] = useState("");
   const [staleBanner, setStaleBanner] = useState(false);
@@ -2325,7 +2644,9 @@ export function App() {
       panelPayloadRef.current = JSON.stringify(st);
       setSaveError("");
       flash("Admin changes saved");
-      qc.invalidateQueries({ queryKey: ["admin"] });
+      /* Panel saves are rare: invalidate every view query so the
+         public site re-reads the saved state (site + all views). */
+      qc.invalidateQueries();
     },
     onError: (e) => {
       const msg = e instanceof Error ? e.message : "Could not save admin changes";
@@ -2342,7 +2663,7 @@ export function App() {
       /* Reset deletes the stored payload, so the next fetch is null. */
       panelPayloadRef.current = null;
       setSaveError("");
-      qc.invalidateQueries({ queryKey: ["admin"] });
+      qc.invalidateQueries();
       flash("All admin changes reset — defaults restored");
     },
     onError: (e) => {
@@ -2355,9 +2676,6 @@ export function App() {
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 2600); };
 
-  /* The site's own address without the hash route — the base every
-     sitemap URL is built on. */
-  const siteBase = () => (window.location.origin && window.location.origin !== "null" ? `${window.location.origin}${window.location.pathname}` : "");
   const downloadTextFile = (name: string, text: string, type: string) => {
     const url = URL.createObjectURL(new Blob([text], { type }));
     const a = document.createElement("a");
@@ -2416,7 +2734,7 @@ export function App() {
     requestAnimationFrame(() => scrollTopInstant());
     window.setTimeout(() => scrollTopInstant(), 60);
   };
-  const resetViews = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); };
+  const resetViews = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); setVideoId(null); };
   /* Pagination navigation: rewrite only the ?page= of the current URL
      (route untouched). Page 1 omits the param. The route is applied
      synchronously after pushState, which sets listPage. */
@@ -2432,6 +2750,8 @@ export function App() {
   const openVideo = (v: Video) => {
     resetViews();
     setCurrent(v);
+    currentIdRef.current = v.id;
+    setVideoId(v.id);
     /* Embed videos start playing as soon as their page opens (the iframe
        or <video> element is the player), so opening one counts as a watch. */
     if (v.embedUrl) record.mutate(v.id);
@@ -2481,7 +2801,9 @@ export function App() {
     resetViews();
     setTab(t);
     setCurrent(null);
+    currentIdRef.current = null;
     setListing(null);
+    listingRef.current = null;
     setDrawer(false);
     setQuery("");
     if (t === "home") setFeed("For you");
@@ -2492,6 +2814,7 @@ export function App() {
     setPlaying(false);
     resetViews();
     setListing(l);
+    listingRef.current = l;
     setCurrent(null);
     setTab("home");
     setDrawer(false);
@@ -2501,8 +2824,8 @@ export function App() {
     nav(route);
     scrollTopInstant();
   };
-  const openHistory = () => { resetViews(); setHistoryView(true); setCurrent(null); setListing(null); setDrawer(false); nav("/history"); scrollTopInstant(); };
-  const openLegal = (v: "terms" | "privacy" | "dmca" | "2257" | "about" | "contact") => { resetViews(); setLegalView(v); setCurrent(null); setListing(null); setTab("home"); setDrawer(false); nav(v === "terms" ? "/terms" : v === "privacy" ? "/privacy" : v === "dmca" ? "/dmca" : v === "2257" ? "/2257" : v === "about" ? "/about" : "/contact"); scrollTopInstant(); };
+  const openHistory = () => { resetViews(); setHistoryView(true); setCurrent(null); currentIdRef.current = null; setListing(null); listingRef.current = null; setDrawer(false); nav("/history"); scrollTopInstant(); };
+  const openLegal = (v: "terms" | "privacy" | "dmca" | "2257" | "about" | "contact") => { resetViews(); setLegalView(v); setCurrent(null); currentIdRef.current = null; setListing(null); listingRef.current = null; setTab("home"); setDrawer(false); nav(v === "terms" ? "/terms" : v === "privacy" ? "/privacy" : v === "dmca" ? "/dmca" : v === "2257" ? "/2257" : v === "about" ? "/about" : "/contact"); scrollTopInstant(); };
 
   /* The admin panel's only door: typing the admin code into the site's
      search box. The code lives only on the server — the client sends
@@ -2513,7 +2836,7 @@ export function App() {
      #/panel hash (handled in applyRoute below) merely restores a panel
      whose token this browser already holds — the route alone opens
      nothing and changes nothing. */
-  const showAdmin = () => { setAdminView(true); setNotFound(false); setHistoryView(false); setCurrent(null); setListing(null); setAdminMountKey((k) => k + 1); };
+  const showAdmin = () => { setAdminView(true); setNotFound(false); setHistoryView(false); setCurrent(null); currentIdRef.current = null; setListing(null); listingRef.current = null; setAdminMountKey((k) => k + 1); };
   const goAdmin = () => {
     showAdmin();
     /* Push the clean /panel URL without routing synchronously: the
@@ -2556,14 +2879,20 @@ export function App() {
        or Escape did. Typing reopens them via onChange/onFocus. */
     setSuggOpen(false);
     const fromSlug = (s: string) => titleCase(s.replace(/-/g, " "));
-    const clear = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); setCurrent(null); setListing(null); setTab("home"); };
-    /* A lookup that misses may only mean the admin catalog has not
-       loaded yet (imported videos/categories/models/tags live there,
-       not in the built-in catalog). While it is still loading, wait
-       for it instead of flashing a 404; once it has loaded (or the
-       load failed), a miss is a real 404. Route heads that can never
-       come from admin data (membership, unknown heads) 404 at once. */
-    const miss = () => { if (!adminReadyRef.current) setRoutePending(true); else setNotFound(true); };
+    const clear = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); setCurrent(null); currentIdRef.current = null; setVideoId(null); setListing(null); listingRef.current = null; setTab("home"); };
+    /* Taxonomy/video slugs are resolved by their view queries now, not
+       from a global catalog: a direct load sets the listing from the
+       slug (the fromSlug name shows briefly) and waits on listingQ,
+       which returns the canonical name — or exists:false, which
+       becomes the 404. When the page is already open (in-app
+       navigation, or Back/Forward to it), the refs say so and nothing
+       is cleared or waited on. Route heads that can never come from
+       server data (membership, unknown heads) 404 at once. */
+    const openTaxonomy = (kind: Listing["kind"], name: string) => {
+      const cur = listingRef.current;
+      if (cur && cur.kind === kind && slugify(cur.name) === slugify(name)) return;
+      clear(); setListing({ kind, name }); listingRef.current = { kind, name }; setCurrent(null); currentIdRef.current = null; setTab("home"); setRoutePending(true);
+    };
     /* The /panel route only restores a panel session this browser has
        already verified with the server (its token sits in
        sessionStorage). There is deliberately no /admin route and no
@@ -2590,16 +2919,16 @@ export function App() {
     if (head === "terms" || head === "privacy" || head === "dmca" || head === "2257" || head === "about" || head === "contact") { clear(); setLegalView(head); return; }
     if (head === "history") { clear(); setHistoryView(true); setCurrent(null); setListing(null); return; }
     if (head === "categories" && !slug) { clear(); setTab("categories"); setListing(null); setCurrent(null); return; }
-    if (head === "categories" && slug) { clear(); const c = effRef.current.categories.find((x) => slugify(x.name) === slug); if (c) { setListing({ kind: "category", name: c.name }); setCurrent(null); setTab("home"); } else miss(); return; }
+    if (head === "categories" && slug) { openTaxonomy("category", fromSlug(slug)); return; }
     if (head === "models" && !slug) { clear(); setTab("creators"); setListing(null); setCurrent(null); return; }
-    if (head === "models" && slug) { clear(); const c = effRef.current.creators.find((x) => slugify(x.name) === slug); if (c) { setListing({ kind: "creator", name: c.name }); setCurrent(null); setTab("home"); } else miss(); return; }
+    if (head === "models" && slug) { openTaxonomy("creator", fromSlug(slug)); return; }
     if (head === "channels" && !slug) { clear(); setTab("channels"); setListing(null); setCurrent(null); return; }
-    if (head === "channels" && slug) { clear(); const c = effRef.current.channels.find((x) => slugify(x.name) === slug); if (c) { setListing({ kind: "channel", name: c.name }); setCurrent(null); setTab("home"); } else miss(); return; }
+    if (head === "channels" && slug) { openTaxonomy("channel", fromSlug(slug)); return; }
     if (head === "tags" || head === "creators" || head === "profile") { clear(); setTab(head === "creators" ? "creators" : head); setListing(null); setCurrent(null); return; }
-    if (head === "video") { clear(); const v = effRef.current.videos.find((x) => x.id === slug); if (v) setCurrent(v); else miss(); return; }
-    if (head === "most-popular" || head === "top-rated" || head === "latest-updates" || head === "longest" || head === "recommended") { clear(); const f = head === "most-popular" ? "Trending" : head === "top-rated" ? "Top rated" : head === "latest-updates" ? "New" : head === "recommended" ? "Recommended" : "Longest"; setFeed(f); setListing({ kind: "feed", name: f }); setCurrent(null); setTab("home"); return; }
-    if (head === "search") { clear(); if (slug) { const q = fromSlug(slug); setListing({ kind: "search", name: q }); setQuery(q); setCurrent(null); setTab("home"); } return; }
-    if (head === "tag") { clear(); if (slug) { const t = effRef.current.tags.find((x) => slugify(x.name) === slug); if (t) { setListing({ kind: "tag", name: t.name }); setCurrent(null); setTab("home"); } else miss(); } return; }
+    if (head === "video") { if (!slug) { clear(); setNotFound(true); return; } if (currentIdRef.current === slug) return; clear(); setVideoId(slug); setRoutePending(true); return; }
+    if (head === "most-popular" || head === "top-rated" || head === "latest-updates" || head === "longest" || head === "recommended") { clear(); const f = head === "most-popular" ? "Trending" : head === "top-rated" ? "Top rated" : head === "latest-updates" ? "New" : head === "recommended" ? "Recommended" : "Longest"; setFeed(f); setListing({ kind: "feed", name: f }); listingRef.current = { kind: "feed", name: f }; setCurrent(null); setTab("home"); return; }
+    if (head === "search") { clear(); if (slug) { const q = fromSlug(slug); setListing({ kind: "search", name: q }); listingRef.current = { kind: "search", name: q }; setQuery(q); setCurrent(null); setTab("home"); } return; }
+    if (head === "tag") { if (slug) openTaxonomy("tag", fromSlug(slug)); else clear(); return; }
     /* Generated SEO files, rendered as pages so the owner can open,
        copy or download them: /files/sitemap.xml and /files/robots.txt
        (NOT /sitemap.xml — that is the real file for crawlers). */
@@ -2663,22 +2992,11 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* A deep link to an admin-added video/category/model/tag cannot
-     resolve on the very first pass, before getAdminState returns.
-     While the admin data is still loading, applyRoute waits
-     (routePending) instead of 404ing; once the data lands — or the
-     load fails — the route is re-resolved, and a miss then is a
-     real 404. */
-  const adminReadyRef = useRef(false);
-  useEffect(() => { adminReadyRef.current = !!adminQ.data; }, [adminQ.data]);
-  const notFoundRef = useRef(false);
-  useEffect(() => { notFoundRef.current = notFound; }, [notFound]);
-  const routePendingRef = useRef(false);
-  useEffect(() => { routePendingRef.current = routePending; }, [routePending]);
-  useEffect(() => {
-    if ((adminQ.data || adminQ.isError) && (notFoundRef.current || routePendingRef.current)) applyRoute();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adminQ.data, adminQ.isError]);
+  /* No re-resolve effect any more: a deep link sets routePending in
+     applyRoute, and the view query's own effect (videoQ/listingQ
+     above) clears it, sets the canonical name, or turns it into a
+     real 404 when the data arrives or errors. routePending can never
+     hang on a query that already settled. */
 
   useEffect(() => {
     if (!playing || !current) return;
@@ -2789,184 +3107,55 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
-  const newest = useMemo(() => [...VIDEOS].sort((a, b) => a.days - b.days), [VIDEOS]);
-  const trending = useMemo(() => [...VIDEOS].sort((a, b) => b.views - a.views).slice(0, 6), [VIDEOS]);
-  const latestHome = useMemo(() => {
-    /* A chip matches the same rule as a category listing page (the
-       video's category, or one of its tags), so a chip never lands on
-       an empty section while its listing page has videos. */
-    const base = chip === "All" ? newest : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase()));
-    return base.slice(0, latestCount);
-  }, [newest, chip, latestCount]);
-  /* Home category chips: the categories that actually have videos,
-     busiest first — the built-in list's first entries are dead ends
-     whenever the real catalog lives in other categories. Falls back
-     to the first catalog categories when nothing has a count yet. */
-  const chipNames = useMemo(() => {
-    const withVideos = [...CATEGORIES].filter((c) => Number(c.count) > 0).sort((a, b) => Number(b.count) - Number(a.count)).slice(0, 11).map((c) => c.name);
-    return ["All", ...(withVideos.length ? withVideos : CATEGORIES.slice(0, 11).map((c) => c.name))];
-  }, [CATEGORIES]);
-  const topRated = useMemo(() => [...VIDEOS].sort((a, b) => b.rating - a.rating || b.views - a.views), [VIDEOS]);
-  /* Related rows below a video, diversified: the old code sliced the
-     first N same-category videos in catalog order (and the same
-     global top-rated list on every page), so a viewer saw the same
-     videos again and again. Each row now rotates by a hash of the
-     current video (different videos show different picks), caps a
-     channel at 2 (one studio never floods a row), and never repeats
-     a video another row on the same page already showed. */
-  const hashStr = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return Math.abs(h); };
-  const rotateList = <T,>(arr: T[], n: number) => arr.length === 0 ? arr : [...arr.slice(n % arr.length), ...arr.slice(0, n % arr.length)];
-  const capPerChannel = (list: Video[], maxPer = 2) => { const seen = new Map<string, number>(); return list.filter((v) => { const c = (v.channel || "").toLowerCase(); const n = (seen.get(c) ?? 0) + 1; seen.set(c, n); return n <= maxPer; }); };
-  const diversify = (list: Video[], n: number, seed: number, exclude: Set<string> = new Set()) => capPerChannel(rotateList(list.filter((v) => !exclude.has(v.id)), seed)).slice(0, n);
-  const relSeed = current ? hashStr(current.id) : 0;
-  const upNext = current ? (() => {
-    const pool = VIDEOS.filter((v) => v.id !== current.id && (v.category === current.category || (current.creator != null && v.creator === current.creator) || current.models.includes(v.creator ?? "")));
-    const picked = diversify(pool, 4, relSeed);
-    const trending = [...VIDEOS].filter((v) => v.id !== current.id).sort((a, b) => b.views - a.views);
-    return [...picked, ...diversify(trending, 6 - picked.length, relSeed + 7, new Set(picked.map((v) => v.id)))];
-  })() : [];
-  const moreLikeThis = current ? diversify(VIDEOS.filter((v) => v.id !== current.id && v.category === current.category), 8, relSeed + 3, new Set(upNext.map((v) => v.id))) : [];
-  /* Videos matched by shared tags and title words — the section
-     below "More like this". Each shared tag scores 2, each shared
-     significant title word scores 1; ties break by views. Videos
-     already in "Up next" or "More like this" are left out so the
-     section adds fresh picks instead of repeating the rows above. */
-  const tagTitleMatches = current ? (() => {
-    const stop = new Set(["the", "and", "with", "for", "from", "your", "you", "this", "that", "video", "videos", "free", "watch", "online", "best", "full", "part", "vol", "hd"]);
-    const words = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !stop.has(w));
-    const curTags = new Set(current.tags.map((t) => t.toLowerCase()));
-    const curWords = new Set(words(current.title));
-    const seen = new Set([...upNext, ...moreLikeThis].map((v) => v.id));
-    const scored = VIDEOS
-      .filter((v) => v.id !== current.id && !seen.has(v.id))
-      .map((v) => {
-        const sharedTags = v.tags.filter((t) => curTags.has(t.toLowerCase())).length;
-        const sharedWords = words(v.title).filter((w) => curWords.has(w)).length;
-        return { v, score: sharedTags * 2 + sharedWords };
-      })
-      .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score || b.v.views - a.v.views);
-    return diversify(scored.map((x) => x.v), 6, relSeed + 5, new Set());
-  })() : [];
-  const suggested = current ? (() => {
-    const exclude = new Set([...upNext, ...moreLikeThis, ...tagTitleMatches].map((v) => v.id));
-    const byRating = [...VIDEOS].filter((v) => v.id !== current.id && !exclude.has(v.id)).sort((a, b) => b.rating - a.rating || b.views - a.views);
-    return diversify(byRating, 5, relSeed + 11);
-  })() : [];
-  /* Each category's cover: the most-viewed video in that category
-     (first one with a thumbnail), so the Categories tab shows the
-     popular video's thumbnail instead of a text row. */
-  const topByCategory = useMemo(() => {
-    const m = new Map<string, Video>();
-    const used = new Set<string>();
-    for (const c of CATEGORIES) {
-      /* Same rule as the category count and the category listing:
-         the video's category, or one of its tags — otherwise a
-         category like Anal (1 video filed under it, 40 more tagged
-         with it) would pick a thumbnail-less video and the card
-         would show only the white placeholder. */
-      const pool = VIDEOS.filter((v) => v.category === c.name || v.tags.includes(c.name.toLowerCase()));
-      const sorted = [...pool].sort((a, b) => b.views - a.views);
-      /* A cover thumbnail must not repeat on another category's card:
-         one video was the cover of 9 categories at once. Pick the
-         most-viewed video in the pool that no earlier category has
-         already taken as its cover (thumbnail first, as before). */
-      const top = sorted.find((v) => v.thumbnailUrl && !used.has(v.id)) ?? sorted.find((v) => !used.has(v.id));
-      if (top) { m.set(c.name, top); used.add(top.id); }
-    }
-    return m;
-  }, [CATEGORIES, VIDEOS]);
+  /* ---- Rows, all from the per-view queries above (the server ports
+     the old client-side scoring/diversification exactly, so the picks
+     are the same — the client only converts CardVideo rows). ---- */
+  const trending = useMemo(() => (homeQ.data?.trending ?? []).map(toVideo), [homeQ.data]);
+  const latestHome = useMemo(() => (homeQ.data?.latest ?? []).map(toVideo), [homeQ.data]);
+  const latestTotal = homeQ.data?.latestTotal ?? 0;
+  const chipNames = homeQ.data?.chipNames ?? ["All"];
+  const topRated = useMemo(() => (homeQ.data?.topRated ?? []).map(toVideo), [homeQ.data]);
+  const homeModels = homeQ.data?.models ?? [];
+  const homeChannels = homeQ.data?.channels ?? [];
+  const upNext = useMemo(() => (videoQ.data?.upNext ?? []).map(toVideo), [videoQ.data]);
+  const moreLikeThis = useMemo(() => (videoQ.data?.moreLikeThis ?? []).map(toVideo), [videoQ.data]);
+  const tagTitleMatches = useMemo(() => (videoQ.data?.tagTitleMatches ?? []).map(toVideo), [videoQ.data]);
+  const suggested = useMemo(() => (videoQ.data?.suggested ?? []).map(toVideo), [videoQ.data]);
+  const becauseVideoList = useMemo(() => (videoQ.data?.because ?? []).map(toVideo), [videoQ.data]);
+  /* The video page's "Trending now" row comes from videoQ too; the
+     section hides when the server does not send it. */
+  const videoTrending = useMemo(() => (videoQ.data?.trending ?? []).map(toVideo), [videoQ.data]);
   /* "Because you watch" follows the last watched video's category —
      unless that video has no real category (imports land in
      "Uncategorized"), where its first tag names the section instead,
-     so the heading never reads "Because you watch Uncategorized". */
-  const histVid = history[0] ? byId(history[0]) : undefined;
+     so the heading never reads "Because you watch Uncategorized".
+     The home section's category comes from personalQ instead. */
+  const histVid = history[0] ? libraryById.get(history[0]) : undefined;
   const becauseCat = histVid ? (histVid.category !== "Uncategorized" ? histVid.category : (histVid.tags[0] ? titleCase(histVid.tags[0]) : "Travel")) : "Travel";
-  const becauseList = useMemo(() => {
-    const match = (v: Video) => v.category === becauseCat || v.tags.includes(becauseCat.toLowerCase());
-    const inCat = VIDEOS.filter(match).sort((a, b) => b.views - a.views);
-    const rest = VIDEOS.filter((v) => !match(v)).sort((a, b) => b.views - a.views);
-    return [...inCat, ...rest].slice(2, 11);
-  }, [becauseCat, VIDEOS]);
+  const becauseCatHome = personalQ.data?.becauseCat ?? becauseCat;
+  const becauseList = useMemo(() => (personalQ.data?.because ?? []).map(toVideo), [personalQ.data]);
   const becauseTag = current?.tags[0] ?? becauseCat;
-  /* "Because you watch" on the video page, diversified the same way
-     (and excluding everything the rows above already showed). It
-     lives here — after becauseTag — because it reads becauseTag; the
-     first version sat above it and crashed every video page (the
-     const was still in its temporal dead zone when the IIFE ran). */
-  const becauseVideoList = current ? (() => {
-    const exclude = new Set([...upNext, ...moreLikeThis, ...tagTitleMatches, ...suggested].map((v) => v.id));
-    const pool = VIDEOS.filter((v) => v.id !== current.id && (v.tags.includes(becauseTag) || v.category === current.category));
-    return diversify(pool, 4, relSeed + 13, exclude);
-  })() : [];
 
   /* Smart search: live suggestions under the header box while typing —
-     matching videos (most viewed first), models, and tags. */
-  const suggestions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (q.length < 2) return { videos: [] as Video[], models: [] as typeof CREATORS, tags: [] as string[] };
-    return {
-      videos: VIDEOS.filter((v) => v.title.toLowerCase().includes(q) || v.creator.toLowerCase().includes(q) || v.tags.some((t) => t.includes(q)) || v.category.toLowerCase().includes(q)).sort((a, b) => b.views - a.views).slice(0, 5),
-      models: CREATORS.filter((c) => c.name.toLowerCase().includes(q)).sort((a, b) => b.videos - a.videos).slice(0, 3),
-      tags: TAGS.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 3).map((t) => t.name),
-    };
-  }, [query, VIDEOS, CREATORS, TAGS]);
+     from suggestQ (debounced); same shape as before, so the dropdown
+     below is unchanged. */
+  const suggestions = {
+    videos: (suggestQ.data?.videos ?? []).map(toVideo),
+    models: suggestQ.data?.models ?? [],
+    tags: suggestQ.data?.tags ?? [],
+  };
   const suggCount = suggestions.videos.length + suggestions.models.length + suggestions.tags.length;
 
-  /* "Recommended for you": score unwatched videos from the viewer's own
-     signals — liked videos weigh most, saved next, watched and followed
-     models less — plus a small popularity/quality nudge, so a fresh
-     viewer still gets the best videos. */
-  const recommendedList = useMemo(() => {
-    const watched = new Set(history);
-    const likedSet = new Set(likes);
-    const savedSet = new Set(saves);
-    const seed: Video[] = [];
-    for (const v of VIDEOS) if (likedSet.has(v.id) || savedSet.has(v.id)) seed.push(v);
-    for (const id of history.slice(0, 5)) { const v = byId(id); if (v) seed.push(v); }
-    const catW = new Map<string, number>(); const tagW = new Map<string, number>(); const creatorW = new Map<string, number>();
-    for (const v of seed) {
-      const w = likedSet.has(v.id) ? 3 : savedSet.has(v.id) ? 2 : 1;
-      if (v.category) catW.set(v.category, (catW.get(v.category) ?? 0) + w);
-      for (const t of v.tags) tagW.set(t, (tagW.get(t) ?? 0) + w);
-      creatorW.set(v.creator, (creatorW.get(v.creator) ?? 0) + w);
-      for (const m of v.models ?? []) creatorW.set(m, (creatorW.get(m) ?? 0) + w);
-    }
-    for (const f of follows) creatorW.set(f, (creatorW.get(f) ?? 0) + 2);
-    return VIDEOS.filter((v) => !watched.has(v.id)).map((v) => {
-      let s = 0;
-      s += (catW.get(v.category) ?? 0) * 2;
-      for (const t of v.tags) s += tagW.get(t) ?? 0;
-      s += (creatorW.get(v.creator) ?? 0) * 2;
-      for (const m of v.models ?? []) s += creatorW.get(m) ?? 0;
-      s += Math.log10(v.views + 10) * 0.5 + v.rating / 100;
-      return { v, s };
-    }).sort((a, b) => b.s - a.s).slice(0, 6).map(({ v }) => v);
-  }, [VIDEOS, likes, saves, history, follows]);
+  /* "Recommended for you" comes from personalQ (scored server-side
+     from this viewer's own signals); the section hides when it is
+     empty, as before. */
+  const recommendedList = useMemo(() => (personalQ.data?.recommended ?? []).map(toVideo), [personalQ.data]);
 
-  const listingVideos = (l: Listing): Video[] => {
-    if (l.kind === "search") { /* The listing name comes from the URL slug, so "k-pop" arrives as "K Pop" (space) while titles keep the hyphen — normalise hyphens to spaces on both sides. (Sorting is the existing sortBy dropdown below.) */
-      const norm = (s: string) => s.toLowerCase().replace(/-/g, " ");
-      const q = norm(l.name);
-      return VIDEOS.filter((v) => norm(v.title).includes(q) || norm(v.category) === q || v.tags.some((t) => norm(t).includes(q)) || norm(v.creator).includes(q)); }
-    if (l.kind === "tag") { const q = l.name.toLowerCase(); return VIDEOS.filter((v) => v.tags.includes(q) || v.category.toLowerCase() === q); }
-    if (l.kind === "category") return VIDEOS.filter((v) => v.category === l.name || v.tags.includes(l.name.toLowerCase()));
-    if (l.kind === "creator") return VIDEOS.filter((v) => v.creator === l.name || v.models.includes(l.name)); /* Match the Models-tab count (creator OR models) — a model listed in a video's Models chips must appear on their page. */
-    if (l.kind === "channel") { const ch = CHANNELS.find((c) => c.name === l.name); return ch ? VIDEOS.filter((v) => v.creator === ch.creator || v.channel === ch.name) : []; }
-    let feed: Video[];
-    if (l.name === "Recommended") feed = recommendedList;
-    else if (l.name === "Trending") feed = [...VIDEOS].sort((a, b) => b.views - a.views);
-    else if (l.name === "New") feed = [...VIDEOS].sort((a, b) => a.days - b.days);
-    else if (l.name === "Top rated") feed = [...VIDEOS].sort((a, b) => b.rating - a.rating || b.views - a.views);
-    else if (l.name === "Longest") feed = [...VIDEOS].sort((a, b) => b.durationSec - a.durationSec);
-    else return VIDEOS;
-    /* Period filter (feed listings only): days is 0 for today's videos. */
-    if (listPeriod === "today") return feed.filter((v) => v.days <= 0);
-    if (listPeriod === "week") return feed.filter((v) => v.days <= 7);
-    if (listPeriod === "month") return feed.filter((v) => v.days <= 30);
-    return feed;
-  };
-  const listingCount = (_l: Listing, list: Video[]): string => `${list.length} video${list.length === 1 ? "" : "s"}`;
+  /* The listing view reads listingQ.data (videos/total/totalPages/
+     related/creatorInfo/fallback) — the sort, filters, period and
+     hide-watched are query params, applied server-side. The count
+     below is the server's filtered total, as the old list length was. */
+  const listingCount = (total: number): string => `${total} video${total === 1 ? "" : "s"}`;
   const listingHeading = (l: Listing): string => {
     if (l.kind === "feed") return l.name === "Trending" ? "Top Trending Videos" : l.name === "Top rated" ? "Top Rated Collection" : l.name === "New" ? "Just Added Videos" : l.name === "Recommended" ? "Recommended Videos" : "Longest Videos";
     if (l.kind === "tag") return `Videos tagged “${l.name}”`;
@@ -2976,11 +3165,6 @@ export function App() {
   };
   const listingSegment = (l: Listing): string => l.kind === "search" ? "Search" : l.kind === "tag" ? "Tags" : l.kind === "category" ? "Categories" : l.kind === "creator" ? "Models" : l.kind === "channel" ? "Channels" : "Browse";
   const listingBack = (l: Listing) => { if (l.kind === "search" || l.kind === "tag") goTab("tags"); else if (l.kind === "creator") goTab("creators"); else if (l.kind === "category") goTab("categories"); else if (l.kind === "channel") goTab("channels"); else goTab("home"); };
-  const relatedFor = (l: Listing): string[] => {
-    const pool = Array.from(new Set(listingVideos(l).flatMap((v) => v.tags)));
-    const fill = TAGS.map((t) => t.name).filter((t) => !pool.includes(t));
-    return [...pool, ...fill].filter((t) => t.toLowerCase() !== l.name.toLowerCase()).slice(0, 8);
-  };
   const sortOptionsFor = (l: Listing): string[] => {
     if (l.kind === "feed" && l.name !== "Longest") return ["Newest", "Top rated", "Popular"];
     if (l.kind === "search") return ["Most relevant", "Newest", "Trending", "Top rated", "Longest"];
@@ -3099,7 +3283,7 @@ export function App() {
       desc = cleanDesc(current.seoDescription) || cleanDesc(current.description) ||
         `${current.title} — watch in HD on ${brand}. ${current.category} video${current.creator ? ` featuring ${current.creator}` : ""}${current.tags.length ? `. Tags: ${current.tags.slice(0, 6).join(", ")}` : ""}.`;
     } else if (listing) {
-      const n = listingVideos(listing).length;
+      const n = listingQ.data?.total ?? 0;
       desc =
         listing.kind === "category" ? `${listing.name} videos — watch ${n} free ${listing.name} videos in HD on ${brand}, updated daily.` :
         listing.kind === "creator" ? `${listing.name} videos — watch ${n} videos featuring model ${listing.name} in HD on ${brand}.` :
@@ -3108,10 +3292,14 @@ export function App() {
         listing.kind === "search" ? `Search results for "${listing.name}" on ${brand}.` :
         `${listing.name} videos — watch free videos in HD on ${brand}, updated daily.`;
     } else if (!notFound && !adminView && !historyView) {
-      if (tab === "categories") desc = `Browse all video categories on ${brand} — ${CATEGORIES.length} categories of free HD videos.`;
-      else if (tab === "tags") desc = `Browse videos by tag on ${brand} — ${TAGS.length} tags from A to Z.`;
-      else if (tab === "creators") desc = `Models on ${brand} — ${CREATORS.length} models with free HD videos.`;
-      else if (tab === "channels") desc = `Channels on ${brand} — ${CHANNELS.length} channels of free HD videos.`;
+      const catTotal = siteQ.data?.categories.length ?? 0;
+      const tagTotal = siteQ.data?.tagCount;
+      const modelTotal = siteQ.data?.modelCount;
+      const channelTotal = siteQ.data?.channelCount;
+      if (tab === "categories") desc = `Browse all video categories on ${brand} — ${catTotal} categories of free HD videos.`;
+      else if (tab === "tags") desc = tagTotal ? `Browse videos by tag on ${brand} — ${tagTotal} tags from A to Z.` : `Browse videos by tag on ${brand}.`;
+      else if (tab === "creators") desc = modelTotal ? `Models on ${brand} — ${modelTotal} models with free HD videos.` : `Models on ${brand} — models with free HD videos.`;
+      else if (tab === "channels") desc = channelTotal ? `Channels on ${brand} — ${channelTotal} channels of free HD videos.` : `Channels on ${brand} — channels of free HD videos.`;
       else if (tab === "profile") desc = `Your library on ${brand} — your liked, saved and followed videos.`;
     }
 
@@ -3183,11 +3371,11 @@ export function App() {
         ],
       });
     } else if (listing && listing.kind !== "search") {
-      const all = listingVideos(listing);
+      const all = (listingQ.data?.videos ?? []).map(toVideo);
       graph.push({
         "@type": "ItemList",
         name: document.title,
-        numberOfItems: all.length,
+        numberOfItems: listingQ.data?.total ?? 0,
         itemListElement: all.slice(0, 20).map((v, i) => ({ "@type": "ListItem", position: i + 1, name: v.title, url: publicUrl(base, `/video/${v.id}`) })),
       });
       graph.push({
@@ -3214,7 +3402,7 @@ export function App() {
       script.remove();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, listing, tab, notFound, routePending, historyView, adminView, fileView, legalView, seo, texts.siteName, eff]);
+  }, [current, listing, tab, notFound, routePending, historyView, adminView, fileView, legalView, seo, texts.siteName, listingQ.data, siteQ.data]);
 
   /* Bottom-nav highlight: only a tab that actually matches the open
      page lights up. Search, legal pages (Terms/Privacy/DMCA/2257),
@@ -3233,31 +3421,23 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progress, autoplay, current]);
 
-  const shownTags = letter === "Popular" ? [...TAGS].sort((a, b) => b.count - a.count) : letter === "0-9" ? TAGS.filter((t) => /^[0-9]/.test(t.name)) : letter === "#" ? TAGS.filter((t) => !/^[a-z0-9]/i.test(t.name)) : TAGS.filter((t) => t.name.toUpperCase().startsWith(letter));
-  /* Models/Channels tabs show only entries that actually have videos —
-     with the demo catalog gone, empty entries would otherwise parade
-     "0 videos" rows. */
-  const modelsWithVideos = CREATORS.filter((c) => c.videos > 0);
-  /* Models-tab letter filter (same LETTERS row as the Tags tab):
-     "Popular" keeps the most-videos order; a letter shows only the
-     models whose name starts with it. */
-  const shownModels = modelLetter === "Popular" ? modelsWithVideos : modelLetter === "0-9" ? modelsWithVideos.filter((c) => /^[0-9]/.test(c.name)) : modelLetter === "#" ? modelsWithVideos.filter((c) => !/^[a-z0-9]/i.test(c.name)) : modelsWithVideos.filter((c) => c.name.toUpperCase().startsWith(modelLetter));
-  const channelsWithVideos = CHANNELS.filter((ch) => Number(ch.videos) > 0);
-  const modelsPerPage = 12;
-  const totalModelPages = Math.max(1, Math.ceil(shownModels.length / modelsPerPage));
+  /* Tabs read their own queries; the letter/search/page state stays
+     client-side (same UX) but the filtering and paging happen
+     server-side. The server only returns entries that have videos. */
+  const shownTags = tagsQ.data?.tags ?? [];
+  const shownModels = modelsQ.data?.models ?? [];
+  const modelsTotal = modelsQ.data?.total ?? 0;
+  const totalModelPages = modelsQ.data?.totalPages ?? 1;
   /* Clamp the page like listings do: if the catalog shrank (admin
      deletes) the stored page can point past the end and would render
      an empty Models page. */
   const safeModelPage = Math.min(modelPage, totalModelPages);
-  const modelSlice = shownModels.slice((safeModelPage - 1) * modelsPerPage, safeModelPage * modelsPerPage);
-  /* Channels pagination (item 15): the Channels tab used to render all
-     ~330 channels on one page. It now pages like Models — 12 per page —
-     over the search-filtered list, so a search always starts on page 1. */
-  const filteredChannels = channelsWithVideos.filter((ch) => !channelQuery.trim() || ch.name.toLowerCase().includes(channelQuery.trim().toLowerCase()));
-  const channelsPerPage = 12;
-  const totalChannelPages = Math.max(1, Math.ceil(filteredChannels.length / channelsPerPage));
+  const modelSlice = shownModels;
+  const channelsTotal = channelsQ.data?.total ?? 0;
+  const totalChannelPages = channelsQ.data?.totalPages ?? 1;
   const safeChannelPage = Math.min(channelPage, totalChannelPages);
-  const channelSlice = filteredChannels.slice((safeChannelPage - 1) * channelsPerPage, safeChannelPage * channelsPerPage);
+  const channelSlice = channelsQ.data?.channels ?? [];
+  const categories = categoriesQ.data?.categories ?? [];
 
   const fmtTime = (sec: number) => fmtDur(Math.floor(sec));
   const chooseCookie = (v: string) => { setCookieChoice(v); try { window.localStorage.setItem("pv-cookie", v); } catch { /* storage unavailable */ } };
@@ -3270,7 +3450,7 @@ export function App() {
     { key: "profile", label: "Profile", icon: "user" },
   ];
 
-  const drawerCats = CATEGORIES.slice(0, 24);
+  const drawerCats = siteCategories.slice(0, 24);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -3420,10 +3600,10 @@ export function App() {
                 <path d="M45 25a20 20 0 0 0-20-20" style={{ stroke: "var(--accent)" }} strokeWidth="5" strokeLinecap="round" />
               </svg>
             </span>
-            {adminQ.isError ? (
+            {videoQ.isError || listingQ.isError ? (
               <>
                 <p className="mt-4 text-[var(--dim)]">The site data could not be loaded.</p>
-                <button type="button" onClick={() => { void adminQ.refetch(); }} className="mt-5 rounded-full bg-[var(--accent)] px-7 py-3 font-display text-sm font-black text-white transition active:scale-95">Retry</button>
+                <button type="button" onClick={() => { if (videoId) void videoQ.refetch(); if (listing) void listingQ.refetch(); }} className="mt-5 rounded-full bg-[var(--accent)] px-7 py-3 font-display text-sm font-black text-white transition active:scale-95">Retry</button>
               </>
             ) : (
               <p className="mt-4 text-[var(--dim)]">Loading…</p>
@@ -3438,7 +3618,7 @@ export function App() {
             <p className="mt-2 text-[var(--dim)]">This page does not exist or was removed.</p>
             <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="mt-5 rounded-full bg-[var(--accent)] px-8 py-3 font-bold text-white transition active:scale-95">Home</a>
             <nav className="mx-auto mt-9 flex max-w-lg flex-wrap justify-center gap-x-5 gap-y-2.5" aria-label="Categories">
-              {CATEGORIES.slice(0, 12).map((c) => (
+              {siteCategories.slice(0, 12).map((c) => (
                 <a key={c.name}  href={routeForListing({ kind: "category", name: c.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: c.name }); }} className="py-1 text-sm text-zinc-300">{c.name}</a>
               ))}
             </nav>
@@ -3467,24 +3647,37 @@ export function App() {
 
         {/* ===== GENERATED SEO FILES (/files/sitemap.xml, /files/robots.txt) ===== */}
         {!notFound && fileView && (() => {
-          const base = siteBase();
-          const text = fileView === "sitemap" ? buildSitemapXml(base, eff) : buildRobotsTxt(base);
+          /* The preview shows the real server-built file, fetched as
+             text (fileTextQ above) — the client no longer holds the
+             catalog to build it from. Counts come from the XML itself. */
           const name = fileView === "sitemap" ? "sitemap.xml" : "robots.txt";
-          const urlCount = 10 + eff.videos.length + eff.categories.length + eff.creators.length + eff.channels.length + eff.tags.length;
+          const text = fileTextQ.data ?? "";
+          const c = fileCounts;
           return (
             <section className="pt-5" aria-label={name}>
               <h1 className="font-display text-xl font-black text-white sm:text-2xl">{name}</h1>
-              <p className="mt-1 text-sm text-[var(--dim)]">
-                {fileView === "sitemap"
-                  ? <>Generated from the live catalog — {urlCount} URLs ({eff.videos.length} videos, {eff.categories.length} categories, {eff.creators.length} models, {eff.channels.length} channels, {eff.tags.length} tags). New videos and taxonomy appear here automatically. The URLs are real clean paths with no # fragment, because crawlers strip fragments and would see every URL as the home page; opening one of these paths resolves to the same page. This page is the in-app preview: download the file and place it at the root as /sitemap.xml so crawlers can fetch it.</>
-                  : <>No # anywhere in this file: in robots.txt a # starts a comment, so the old Disallow: /#/… lines were each read as Disallow: / — blocking the whole site. The file now allows everything and points crawlers to the sitemap. This page is the in-app preview: this site is served as a single page, so if the site is hosted on a domain with real paths, place the downloaded robots.txt and sitemap.xml at the domain root.</>}
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={() => downloadTextFile(name, text, fileView === "sitemap" ? "application/xml" : "text/plain")} className="rounded-full bg-[var(--accent)] px-6 py-3 font-display text-sm font-black text-white transition active:scale-95">Download {name}</button>
-                <button type="button" onClick={() => { void navigator.clipboard?.writeText(text).then(() => flash(`${name} copied`), () => flash("Copy failed — select the text below instead")); }} className="rounded-full border border-[var(--border)] px-6 py-3 text-sm font-bold text-white transition active:scale-95">Copy</button>
-                <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="rounded-full border border-[var(--border)] px-6 py-3 text-sm font-bold text-white transition active:scale-95">Back to site</a>
-              </div>
-              <pre className="mt-5 max-h-[60vh] overflow-auto whitespace-pre-wrap break-all rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs leading-relaxed text-zinc-200">{text}</pre>
+              {fileTextQ.isPending ? (
+                <p className="mt-1 text-sm text-[var(--dim)]">Loading…</p>
+              ) : fileTextQ.isError ? (
+                <>
+                  <p className="mt-1 text-sm text-[var(--dim)]">The file could not be loaded.</p>
+                  <button type="button" onClick={() => { void fileTextQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-3 font-display text-sm font-black text-white transition active:scale-95">Retry</button>
+                </>
+              ) : (
+                <>
+                  <p className="mt-1 text-sm text-[var(--dim)]">
+                    {fileView === "sitemap"
+                      ? <>Generated from the live catalog — {c?.total ?? 0} URLs ({c?.videos ?? 0} videos, {c?.categories ?? 0} categories, {c?.creators ?? 0} models, {c?.channels ?? 0} channels, {c?.tags ?? 0} tags). New videos and taxonomy appear here automatically. The URLs are real clean paths with no # fragment, because crawlers strip fragments and would see every URL as the home page; opening one of these paths resolves to the same page. This page is the in-app preview: download the file and place it at the root as /sitemap.xml so crawlers can fetch it.</>
+                      : <>No # anywhere in this file: in robots.txt a # starts a comment, so the old Disallow: /#/… lines were each read as Disallow: / — blocking the whole site. The file now allows everything and points crawlers to the sitemap. This page is the in-app preview: this site is served as a single page, so if the site is hosted on a domain with real paths, place the downloaded robots.txt and sitemap.xml at the domain root.</>}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => downloadTextFile(name, text, fileView === "sitemap" ? "application/xml" : "text/plain")} className="rounded-full bg-[var(--accent)] px-6 py-3 font-display text-sm font-black text-white transition active:scale-95">Download {name}</button>
+                    <button type="button" onClick={() => { void navigator.clipboard?.writeText(text).then(() => flash(`${name} copied`), () => flash("Copy failed — select the text below instead")); }} className="rounded-full border border-[var(--border)] px-6 py-3 text-sm font-bold text-white transition active:scale-95">Copy</button>
+                    <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="rounded-full border border-[var(--border)] px-6 py-3 text-sm font-bold text-white transition active:scale-95">Back to site</a>
+                  </div>
+                  <pre className="mt-5 max-h-[60vh] overflow-auto whitespace-pre-wrap break-all rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs leading-relaxed text-zinc-200">{text}</pre>
+                </>
+              )}
             </section>
           );
         })()}
@@ -3502,7 +3695,7 @@ export function App() {
                   <button type="button" onClick={() => clearHist.mutate()} className="inline-flex items-center gap-1 py-1 text-sm text-[var(--dim)]"><Icon n="trash" size={15} tone="accent" /> Clear history</button>
                 </div>
                 <div className="mt-2 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-                  {history.slice(0, 200).map((id) => { const v = byId(id); return v ? <VideoCard key={id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} /> : null; })}
+                  {history.slice(0, 200).map((id) => { const v = libraryById.get(id); return v ? <VideoCard key={id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} /> : null; })}
                 </div>
               </>
             )}
@@ -3591,7 +3784,7 @@ export function App() {
             {current.creator && (
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
               <a  href={routeForListing({ kind: "creator", name: current.creator })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: current.creator }); }} className="flex items-center gap-2.5 transition active:scale-[0.97]" aria-label={`More videos by ${current.creator}`}>
-                {(() => { const c = CREATORS.find((x) => x.name === current.creator); return c ? <Avatar size={40} photo={c.photo} /> : null; })()}
+                {(() => { const c = libraryCreators.get(current.creator); return c ? <Avatar size={40} photo={c.photo} /> : null; })()}
                 <span className="text-left"><span className="block text-sm font-bold text-white">{current.creator}</span><span className="block text-xs text-[var(--dim)]">Model</span></span>
               </a>
             </div>
@@ -3727,16 +3920,18 @@ export function App() {
               <NextButton label={btnLabel("next", "Next")} href={routeForListing({ kind: "tag", name: becauseTag })} onClick={() => openListing({ kind: "tag", name: becauseTag })} />
             </section>
 
+            {videoTrending.length > 0 && (
             <section aria-label="Trending now" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black text-white sm:text-xl">{texts.secTrending}</h2>
                 <a  href={routeForListing({ kind: "feed", name: "Trending" })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "feed", name: "Trending" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-                {trending.slice(0, 6).map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} rank={i + 1} />)}
+                {videoTrending.slice(0, 6).map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} rank={i + 1} />)}
               </div>
               <NextButton label={btnLabel("next", "Next")} href="/most-popular" onClick={() => openListing({ kind: "feed", name: "Trending" })} />
             </section>
+            )}
 
             <nav aria-label="Breadcrumb" className="mt-9 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-4 text-sm text-[var(--dim)]">
               <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-1 hover:text-white">Home</a>
@@ -3752,34 +3947,23 @@ export function App() {
 
         {/* ===== LISTING (tag / category / model / channel / feed / search results) ===== */}
         {!notFound && !historyView && !current && listing && (() => {
-          const base = listingVideos(listing);
-          let list = [...base];
-          if (sortBy === "Most viewed" || sortBy === "Popular") list.sort((a, b) => b.views - a.views);
-          else if (sortBy === "Trending") list.sort((a, b) => b.views / (b.days + 1) - a.views / (a.days + 1));
-          else if (sortBy === "Top rated") list.sort((a, b) => b.rating - a.rating || b.views - a.views);
-          else if (sortBy === "Longest") list.sort((a, b) => b.durationSec - a.durationSec);
-          else if (sortBy === "Newest") list.sort((a, b) => a.days - b.days);
-          const f = appliedFilters;
-          if (f.len === "Under 5 min") list = list.filter((v) => v.durationSec < 300);
-          else if (f.len === "5–10 min") list = list.filter((v) => v.durationSec >= 300 && v.durationSec < 600);
-          else if (f.len === "10–20 min") list = list.filter((v) => v.durationSec >= 600 && v.durationSec < 1200);
-          else if (f.len === "20–40 min") list = list.filter((v) => v.durationSec >= 1200 && v.durationSec < 2400);
-          else if (f.len === "Over 40 min") list = list.filter((v) => v.durationSec >= 2400);
-          if (f.quality === "Full HD 1080p") list = list.filter((v) => v.hd);
-          if (f.added === "Today") list = list.filter((v) => v.days <= 1);
-          else if (f.added === "This week") list = list.filter((v) => v.days <= 7);
-          else if (f.added === "This month") list = list.filter((v) => v.days <= 30);
-          else if (f.added === "This year") list = list.filter((v) => v.days <= 365);
-          if (f.incl.length) list = list.filter((v) => f.incl.includes(v.category));
-          if (f.excl.length) list = list.filter((v) => !f.excl.includes(v.category));
-          if (hideWatched) list = list.filter((v) => !history.includes(v.id));
-          const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+          /* The page, sort, filters, period and hide-watched are query
+             params — the server returns this page already sorted and
+             filtered, with the total for the count and pagination. */
+          const data = listingQ.data;
+          const list = (data?.videos ?? []).map(toVideo);
+          const total = data?.total ?? 0;
+          const totalPages = data?.totalPages ?? 1;
           const safePage = Math.min(listPage, totalPages);
-          const paged = list.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-          const creatorInfo = listing.kind === "creator" ? CREATORS.find((c) => c.name === listing.name) : undefined;
+          const creatorInfo = data?.creatorInfo;
           const heading = listingHeading(listing);
-          const related = relatedFor(listing);
-          const tagEmpty = listing.kind === "tag" && base.length === 0;
+          const related = data?.related ?? [];
+          /* A tag with no videos at all (and no filters hiding them)
+             keeps the old not-found section; with filters on, the
+             empty state below says no videos match instead. */
+          const f = appliedFilters;
+          const filtersActive = f.len !== "Any" || f.quality !== "Any" || f.added !== "Any time" || f.incl.length > 0 || f.excl.length > 0 || hideWatched;
+          const tagEmpty = listing.kind === "tag" && !!data && total === 0 && !filtersActive;
           if (tagEmpty) {
             return (
               <section className="pt-10 text-center" aria-label="Tag not found">
@@ -3801,7 +3985,7 @@ export function App() {
               </nav>
               <button type="button" onClick={() => listingBack(listing)} className="mt-3 rounded-full border border-[var(--border)] px-3 py-1.5 text-xs font-bold text-white transition active:scale-95">{`← Back to ${listingSegment(listing)}`}</button>
               <h1 className="font-display mt-4 text-xl font-black capitalize leading-tight text-white sm:text-2xl">{heading}</h1>
-              {adminQ.isPending ? <div className="pv-skeleton mt-1 h-4 w-24 rounded" aria-hidden="true" /> : <p className="mt-1 text-[13px] text-[var(--dim)]">{listingCount(listing, list)}</p>}
+              {listingQ.isPending ? <div className="pv-skeleton mt-1 h-4 w-24 rounded" aria-hidden="true" /> : <p className="mt-1 text-[13px] text-[var(--dim)]">{listingCount(total)}</p>}
               {listing.kind === "feed" && (
                 <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Period filter">
                   <span className="text-sm font-semibold text-[var(--dim)]">Period:</span>
@@ -3867,17 +4051,22 @@ export function App() {
                 </button>
               </div>
 
-              {adminQ.isPending ? (
+              {listingQ.isError ? (
+                <div className="py-12 text-center">
+                  <p className="font-semibold text-white">The videos could not be loaded.</p>
+                  <button type="button" onClick={() => { void listingQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 font-bold text-white">Retry</button>
+                </div>
+              ) : listingQ.isPending ? (
                 <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                   {Array.from({ length: 12 }, (_, i) => <VideoCardSkeleton key={i} />)}
                 </div>
               ) : list.length === 0 ? (
                 <div className="py-12 text-center">
-                  {base.length === 0 ? (
+                  {!filtersActive ? (
                     <>
                       <p className="font-semibold text-white">No videos here yet</p>
                       <p className="mt-1 text-sm text-[var(--dim)]">Here are the top rated videos instead:</p>
-                      <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3 text-left">{topRated.slice(0, 4).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}</div>
+                      <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3 text-left">{(data?.fallback ?? []).map(toVideo).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}</div>
                     </>
                   ) : (
                     <>
@@ -3889,7 +4078,7 @@ export function App() {
                 </div>
               ) : (
                 <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-                  {paged.map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} priority={i === 0} />)}
+                  {list.map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} priority={i === 0} />)}
                 </div>
               )}
 
@@ -3919,17 +4108,17 @@ export function App() {
               {chipNames.map((name) => (
                 <button key={name} type="button" aria-pressed={chip === name} onClick={() => { setChip(name); setLatestCount(6); scrollTopInstant(); }} className={`flex min-h-11 shrink-0 items-center rounded-full px-4 text-[13px] font-semibold transition active:scale-95 ${chip === name ? "bg-white text-black" : "text-zinc-300 hover:text-white"}`}>{name}</button>
               ))}
-              <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="flex min-h-11 shrink-0 items-center text-[13px] font-bold text-[var(--accent)]">All {CATEGORIES.length}</a>
+              <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="flex min-h-11 shrink-0 items-center text-[13px] font-bold text-[var(--accent)]">All {siteCategories.length}</a>
             </div>
 
             <AdSlot ad={ads.homeTop} label="Home top ad" />
 
-            {/* First load: while the catalog downloads, show skeleton
+            {/* First load: while the home/site data downloads, show skeleton
                 sections in the real layout — the page looks like the
                 site from the first paint instead of flashing empty
                 sections. Each real section replaces its skeleton the
                 moment its data arrives. */}
-            {adminQ.isPending && (
+            {(homeQ.isPending || siteQ.isPending) && (
               <>
                 <VideoSectionSkeleton title={texts.secTrending} count={6} pt="pt-5" />
                 <VideoSectionSkeleton title={texts.secLatest} count={6} pt="pt-7" />
@@ -3965,8 +4154,16 @@ export function App() {
               </>
             )}
 
+            {/* The home data failed to load and nothing is cached. */}
+            {(homeQ.isError || siteQ.isError) && !homeQ.data && (
+              <div className="py-12 text-center">
+                <p className="font-semibold text-white">The videos could not be loaded.</p>
+                <button type="button" onClick={() => { void homeQ.refetch(); void siteQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 font-bold text-white">Retry</button>
+              </div>
+            )}
+
             {trending.length > 0 && (
-            <section aria-label="Trending now" className="pv-reveal pt-5">
+            <section aria-label="Trending now" className={hasRevealed ? "pt-5" : "pv-reveal pt-5"}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTrending}</h2>
                 <a href="/most-popular" onClick={(e) => { e.preventDefault(); setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -3979,7 +4176,7 @@ export function App() {
             )}
 
             {latestHome.length > 0 && (
-            <section aria-label="Latest videos" className="pv-reveal pt-7" style={{ animationDelay: "120ms" }}>
+            <section aria-label="Latest videos" className={hasRevealed ? "pt-7" : "pv-reveal pt-7"} style={hasRevealed ? undefined : { animationDelay: "120ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{chip === "All" ? texts.secLatest : `${chip} videos`}</h2>
                 <a  href={routeForListing({ kind: "feed", name: "New" })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "feed", name: "New" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -3987,7 +4184,7 @@ export function App() {
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {latestHome.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} badge={v.days <= 6 ? "NEW" : undefined} />)}
               </div>
-              {(chip === "All" ? newest.length : newest.filter((v) => v.category === chip || v.tags.includes(chip.toLowerCase())).length) > latestCount && (
+              {latestTotal > latestCount && latestHome.length >= latestCount && (
                 <div className="mt-7 text-center">
                   <button type="button" onClick={() => setLatestCount((c) => c + 12)} className="rounded-full bg-white px-10 py-3.5 font-bold text-black">{btnLabel("showMore", "Show more")}</button>
                 </div>
@@ -3997,7 +4194,7 @@ export function App() {
             )}
 
             {recommendedList.length > 0 && (
-            <section aria-label="Recommended for you" className="pv-reveal pt-7" style={{ animationDelay: "240ms" }}>
+            <section aria-label="Recommended for you" className={hasRevealed ? "pt-7" : "pv-reveal pt-7"} style={hasRevealed ? undefined : { animationDelay: "240ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">Recommended for you</h2>
                 <a href="/recommended" onClick={(e) => { e.preventDefault(); setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -4013,14 +4210,14 @@ export function App() {
                 videos; the full list (including empty ones) stays on
                 the Models tab. With none, the section hides instead of
                 parading "0 videos" entries. */}
-            {CREATORS.some((c) => c.videos > 0) && (
-            <section aria-label="Popular models" className="pv-reveal pt-9" style={{ animationDelay: "360ms" }}>
+            {homeModels.length > 0 && (
+            <section aria-label="Popular models" className={hasRevealed ? "pt-9" : "pv-reveal pt-9"} style={hasRevealed ? undefined : { animationDelay: "360ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secModels}</h2>
                 <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="py-1 text-[13px] text-[var(--dim)]">All models</a>
               </div>
               <div className="no-scrollbar -mx-4 mt-4 flex gap-5 overflow-x-auto px-4 pb-1 [scroll-snap-type:x_mandatory] sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-6">
-                {CREATORS.filter((c) => c.videos > 0).slice(0, 12).map((c) => (
+                {homeModels.map((c) => (
                   <div key={c.name} className="flex w-[160px] shrink-0 snap-start flex-col items-center text-center sm:w-auto">
                     <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar size={160} photo={c.photo} /></a>
                     <span className="mt-2 line-clamp-1 max-w-full text-sm font-bold text-white">{c.name}</span>
@@ -4034,14 +4231,14 @@ export function App() {
             {/* Same rule as Popular models: only channels with videos
                 are showcased on home; empty ones stay on the Channels
                 tab, and the section hides when none qualify. */}
-            {CHANNELS.some((ch) => Number(ch.videos) > 0) && (
-            <section aria-label="Channels" className="pv-reveal pt-9" style={{ animationDelay: "480ms" }}>
+            {homeChannels.length > 0 && (
+            <section aria-label="Channels" className={hasRevealed ? "pt-9" : "pv-reveal pt-9"} style={hasRevealed ? undefined : { animationDelay: "480ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secChannels}</h2>
                 <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="py-1 text-[13px] text-[var(--dim)]">All channels</a>
               </div>
               <div className="mt-2">
-                {CHANNELS.filter((ch) => Number(ch.videos) > 0).map((ch) => (
+                {homeChannels.map((ch) => (
                   <a key={ch.name}  href={routeForListing({ kind: "channel", name: ch.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "channel", name: ch.name }); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-3 text-left transition active:bg-[var(--surface)]" aria-label={`Channel ${ch.name}`}>
                     <span className="text-sm font-semibold text-white">{ch.name}</span>
                     <span className="text-xs text-[var(--dim)]">{ch.videos} videos</span>
@@ -4052,20 +4249,20 @@ export function App() {
             )}
 
             {becauseList.length > 0 && (
-            <section aria-label={`Because you watch ${becauseCat}`} className="pv-reveal pt-9" style={{ animationDelay: "600ms" }}>
+            <section aria-label={`Because you watch ${becauseCatHome}`} className={hasRevealed ? "pt-9" : "pv-reveal pt-9"} style={hasRevealed ? undefined : { animationDelay: "600ms" }}>
               <div className="flex items-baseline justify-between">
-                <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secBecause} {becauseCat}</h2>
-                <a  href={routeForListing({ kind: "category", name: becauseCat })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: becauseCat }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
+                <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secBecause} {becauseCatHome}</h2>
+                <a  href={routeForListing({ kind: "category", name: becauseCatHome })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: becauseCatHome }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {becauseList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
-            <NextButton label={btnLabel("next", "Next")} href={routeForListing({ kind: "category", name: becauseCat })} onClick={() => openListing({ kind: "category", name: becauseCat })} />
+            <NextButton label={btnLabel("next", "Next")} href={routeForListing({ kind: "category", name: becauseCatHome })} onClick={() => openListing({ kind: "category", name: becauseCatHome })} />
             </section>
             )}
 
             {topRated.length > 0 && (
-            <section aria-label="Top rated" className="pv-reveal pt-9" style={{ animationDelay: "720ms" }}>
+            <section aria-label="Top rated" className={hasRevealed ? "pt-9" : "pv-reveal pt-9"} style={hasRevealed ? undefined : { animationDelay: "720ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTopRated}</h2>
                 <a href="/top-rated" onClick={(e) => { e.preventDefault(); setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -4091,7 +4288,13 @@ export function App() {
               <span className="font-semibold text-zinc-200">Channels</span>
             </nav>
             <h1 className="font-display mt-3 text-xl font-black text-white sm:text-2xl">Top Rated Channels</h1>
-            <p className="mt-1 text-[13px] text-[var(--dim)]">{channelsWithVideos.length} channels</p>
+            <p className="mt-1 text-[13px] text-[var(--dim)]">{channelsTotal} channels</p>
+            {channelsQ.isError && !channelsQ.data && (
+              <div className="py-10 text-center">
+                <p className="font-semibold text-white">The channels could not be loaded.</p>
+                <button type="button" onClick={() => { void channelsQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 font-bold text-white">Retry</button>
+              </div>
+            )}
             <div className="mt-4">
               <label className="relative block max-w-md">
                 <span className="sr-only">Search channels</span>
@@ -4101,7 +4304,7 @@ export function App() {
             </div>
             <div className="mt-5 grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3">
               {channelSlice.map((ch) => (
-                <a key={ch.name}  href={routeForListing({ kind: "channel", name: ch.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "channel", name: ch.name }); }} className="relative block overflow-hidden rounded-xl text-left transition active:scale-[0.98]" style={{ aspectRatio: "16/9", background: `linear-gradient(135deg, ${ch.g[0]}, ${ch.g[1]})` }} aria-label={`Channel ${ch.name}`}>
+                <a key={ch.name}  href={routeForListing({ kind: "channel", name: ch.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "channel", name: ch.name }); }} className="relative block overflow-hidden rounded-xl text-left transition active:scale-[0.98]" style={{ aspectRatio: "16/9", background: `linear-gradient(135deg, ${(ch.g ?? cardGradientFor(ch.name))[0]}, ${(ch.g ?? cardGradientFor(ch.name))[1]})` }} aria-label={`Channel ${ch.name}`}>
                   <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" aria-hidden="true" />
                   <span className="absolute inset-x-3 bottom-2.5">
                     <span className="font-display line-clamp-1 text-sm font-extrabold text-white">{ch.name}</span>
@@ -4123,10 +4326,16 @@ export function App() {
               <span className="font-semibold text-zinc-200">Categories</span>
             </nav>
             <h1 className="font-display mt-3 text-xl font-black text-white sm:text-2xl">Video Categories</h1>
-            <p className="mt-1 text-[13px] text-[var(--dim)]">{CATEGORIES.length} categories</p>
+            <p className="mt-1 text-[13px] text-[var(--dim)]">{categories.length} categories</p>
+            {categoriesQ.isError && !categoriesQ.data && (
+              <div className="py-10 text-center">
+                <p className="font-semibold text-white">The categories could not be loaded.</p>
+                <button type="button" onClick={() => { void categoriesQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 font-bold text-white">Retry</button>
+              </div>
+            )}
             <div className="mx-auto mt-3 grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-              {CATEGORIES.map((c) => {
-                const top = topByCategory.get(c.name);
+              {categories.map((c) => {
+                const top = c.cover ? toVideo(c.cover) : null;
                 return (
                   <a key={c.name}  href={routeForListing({ kind: "category", name: c.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: c.name }); }} className="group block w-full text-left transition active:scale-[0.99]" aria-label={`${c.name}, ${c.count} videos`}>
                     {top ? (
@@ -4147,10 +4356,10 @@ export function App() {
                 );
               })}
             </div>
-            <button type="button" onClick={() => flash(`All ${CATEGORIES.length} categories are shown above`)} className="mt-6 w-full rounded-full border border-[var(--border)] py-3.5 font-bold text-white">All {CATEGORIES.length} categories</button>
-            <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{CREATORS.length}</span></a>
-            <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></a>
-            <a  href={routeForTab("tags")}  onClick={(e) => { e.preventDefault(); goTab("tags"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></a>
+            <button type="button" onClick={() => flash(`All ${categories.length} categories are shown above`)} className="mt-6 w-full rounded-full border border-[var(--border)] py-3.5 font-bold text-white">All {categories.length} categories</button>
+            <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{siteQ.data?.modelCount ?? ""}</span></a>
+            <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{siteQ.data?.channelCount ?? ""}</span></a>
+            <a  href={routeForTab("tags")}  onClick={(e) => { e.preventDefault(); goTab("tags"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{siteQ.data?.tagCount ?? ""}</span></a>
 
           </section>
         )}
@@ -4172,7 +4381,12 @@ export function App() {
               ))}
             </div>
             <div className="mt-6">
-              {shownTags.length === 0 ? (
+              {tagsQ.isError && !tagsQ.data ? (
+                <div className="py-10 text-center">
+                  <p className="font-semibold text-white">The tags could not be loaded.</p>
+                  <button type="button" onClick={() => { void tagsQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 font-bold text-white">Retry</button>
+                </div>
+              ) : shownTags.length === 0 && !tagsQ.isPending ? (
                 <div className="py-10 text-center">
                   <p className="text-sm text-[var(--dim)]">No tags under “{letter}” in the catalog yet.</p>
                   <button type="button" onClick={() => { setLetter("Popular"); scrollTopInstant(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95">Browse popular tags</button>
@@ -4196,7 +4410,7 @@ export function App() {
               <span className="font-semibold text-zinc-200">Models</span>
             </nav>
             <h1 className="font-display mt-3 text-xl font-black leading-tight text-white sm:text-2xl">Models with the Most Videos</h1>
-            <p className="mt-1 text-[13px] text-[var(--dim)]">{shownModels.length} models</p>
+            <p className="mt-1 text-[13px] text-[var(--dim)]">{modelsTotal} models</p>
             <div className="mt-4 flex flex-wrap gap-2.5">
               {LETTERS.map((l) => (
                 <button key={l} type="button" aria-pressed={modelLetter === l} aria-label={l === "Popular" ? "Most popular models" : `Models starting with ${l}`} onClick={() => { setModelLetter(l); setModelPage(1); scrollTopInstant(); }} className={`flex items-center justify-center font-semibold ${l === "Popular" ? "rounded-full px-5" : "h-11 w-11 rounded-full text-sm"} ${modelLetter === l ? "bg-white text-black" : "bg-[var(--surface2)] text-white"}`} style={l === "Popular" ? { height: 48 } : undefined}>
@@ -4204,7 +4418,13 @@ export function App() {
                 </button>
               ))}
             </div>
-            {shownModels.length === 0 && (
+            {modelsQ.isError && !modelsQ.data && (
+              <div className="py-10 text-center">
+                <p className="font-semibold text-white">The models could not be loaded.</p>
+                <button type="button" onClick={() => { void modelsQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 font-bold text-white">Retry</button>
+              </div>
+            )}
+            {!modelsQ.isPending && modelsTotal === 0 && !modelsQ.isError && (
               <div className="py-10 text-center">
                 <p className="text-sm text-[var(--dim)]">No models under “{modelLetter}” in the catalog yet.</p>
                 <button type="button" onClick={() => { setModelLetter("Popular"); setModelPage(1); scrollTopInstant(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95">Browse popular models</button>
@@ -4219,7 +4439,7 @@ export function App() {
                 </div>
               ))}
             </div>
-            {shownModels.length > 0 && <Pagination page={safeModelPage} total={totalModelPages} nextLabel={btnLabel("next", "Next")} onChange={(p) => { setModelPage(p); scrollTopInstant(); }} />}
+            {modelsTotal > 0 && <Pagination page={safeModelPage} total={totalModelPages} nextLabel={btnLabel("next", "Next")} onChange={(p) => { setModelPage(p); scrollTopInstant(); }} />}
           </section>
         )}
 
@@ -4227,6 +4447,12 @@ export function App() {
         {!notFound && !historyView && !current && !listing && tab === "profile" && (
           <section className="pt-5" aria-label="Your library">
             <h1 className="font-display text-xl font-black text-white sm:text-2xl">Your library</h1>
+            {libraryQ.isError && !libraryQ.data && (history.length > 0 || likes.length > 0 || saves.length > 0) && (
+              <div className="py-10 text-center">
+                <p className="font-semibold text-white">Your library could not be loaded.</p>
+                <button type="button" onClick={() => { void libraryQ.refetch(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 font-bold text-white">Retry</button>
+              </div>
+            )}
             {([
               { title: "History", keys: history, empty: "Nothing watched yet. Videos you play on this device appear here.", clear: true },
               { title: "Liked", keys: likes, empty: "Tap Like on any video and it will show up here." },
@@ -4239,7 +4465,7 @@ export function App() {
                 </div>
                 {sec.keys.length === 0 ? <p className="mt-2 text-[var(--dim)]">{sec.empty}</p> : (
                   <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-                    {sec.keys.map((id) => { const v = byId(id); return v ? <VideoCard key={id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} /> : null; })}
+                    {sec.keys.map((id) => { const v = libraryById.get(id); return v ? <VideoCard key={id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} /> : null; })}
                   </div>
                 )}
               </div>
@@ -4248,7 +4474,7 @@ export function App() {
               <h2 className="font-display text-xl font-extrabold text-white">Following</h2>
               {follows.length === 0 ? <p className="mt-2 text-[var(--dim)]">No followed models.</p> : (
                 <div className="mt-3 flex flex-wrap gap-4">
-                  {follows.map((name) => { const c = CREATORS.find((x) => x.name === name); return c ? (
+                  {follows.map((name) => { const c = libraryCreators.get(name); return c ? (
                     <a key={name}  href={routeForListing({ kind: "creator", name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name }); }} className="flex flex-col items-center gap-1.5 transition active:scale-95"><Avatar size={64} photo={c.photo} /><span className="max-w-[90px] text-center text-sm font-semibold text-white">{name}</span></a>
                   ) : null; })}
                 </div>
@@ -4258,15 +4484,14 @@ export function App() {
         )}
 
         {/* ===== Footer (also on the video page) =====
-            Gated on the catalog data being ready. PageSpeed 2026-11-27:
+            Gated on the site data being ready. PageSpeed 2026-11-27:
             the footer caused the entire remaining 0.176 CLS — it paints
             in the viewport while the home sections are still loading,
             then gets pushed down as they render above it. Mounting it
-            only once the content above it is settled (slim state, plus
-            the full state when the video page / admin panel enabled that
-            query) means it never moves. On a failed fetch it still shows
-            (isError), so the footer is never missing forever. */}
-        {((adminQ.data || adminQ.isError) && (adminFullQ.fetchStatus === "idle" || adminFullQ.data || adminFullQ.isError)) && (
+            only once the content above it is settled means it never
+            moves. On a failed fetch it still shows (isError), so the
+            footer is never missing forever. */}
+        {(siteQ.data || siteQ.isError) && (
         <footer className="mt-12 border-t border-[var(--border)] pt-5 text-[13px] text-[var(--dim)]">
           <nav className="flex flex-wrap gap-x-6 gap-y-2" aria-label="Footer">
             <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="py-1">Categories</a>
@@ -4315,11 +4540,11 @@ export function App() {
                 </a>
               ))}
             </div>
-            <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="mt-6 w-full rounded-full border border-[var(--border)] py-3 font-bold text-white">All {CATEGORIES.length} categories</a>
+            <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="mt-6 w-full rounded-full border border-[var(--border)] py-3 font-bold text-white">All {siteCategories.length} categories</a>
             <div className="mt-2 divide-y divide-[var(--border)] border-b border-[var(--border)]">
-              <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{CREATORS.length}</span></a>
-              <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></a>
-              <a  href={routeForTab("tags")}  onClick={(e) => { e.preventDefault(); goTab("tags"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></a>
+              <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{siteQ.data?.modelCount ?? ""}</span></a>
+              <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{siteQ.data?.channelCount ?? ""}</span></a>
+              <a  href={routeForTab("tags")}  onClick={(e) => { e.preventDefault(); goTab("tags"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{siteQ.data?.tagCount ?? ""}</span></a>
             </div>
 
             <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-[var(--dim)]" aria-label="Legal">
@@ -4363,7 +4588,7 @@ export function App() {
                 <p className="text-sm font-bold uppercase tracking-wide text-[var(--dim)]">Categories</p>
                 <p className="mt-1 text-[13px] text-[var(--dim)]">Tap once to include, twice to exclude.</p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {CATEGORIES.slice(0, 24).map((c) => {
+                  {siteCategories.slice(0, 24).map((c) => {
                     const inc = draftFilters.incl.includes(c.name);
                     const exc = draftFilters.excl.includes(c.name);
                     return (

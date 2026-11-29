@@ -46,15 +46,15 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:type" content="image/png" />
     <link rel="preconnect" href="https://www.freepornvideo.sex" />
-    <!-- Boot-prefetch the public catalog (slim admin state) while the
-         JS bundle is still downloading: the home page cannot render
-         its first card until this arrives, and waiting for React to
-         mount first added ~0.5s to LCP. This is a GET to the
-         CDN-cached /api/catalog (scalability, 2026-11-29), not the
-         old POST — the edge serves it from cache. The RPC client
-         (api.ts) consumes this promise for its first getCatalog call
-         and falls back to a normal request if it fails. -->
-    <script>try { window.__pvBootCatalog = fetch("/api/catalog", { headers: { Accept: "application/json" } }).then(function (r) { if (!r.ok) throw new Error("boot catalog " + r.status); return r.json(); }); window.__pvBootCatalog.catch(function () {}); } catch (e) { /* prefetch unavailable; the app fetches normally */ }</script>
+    <!-- Boot-prefetch the per-view payloads (2026-11-29) while the JS
+         bundle is still downloading: the site text (/api/catalog?view=site)
+         and the home rows (?view=home, chip All, 6 latest) are what the
+         first paint needs — the whole catalog is never prefetched any
+         more. These are GETs to the CDN-cached /api/catalog, so the
+         edge serves them from cache. The RPC client (api.ts) consumes
+         these promises for its first getSite / getHome call and falls
+         back to a normal request if either fails. -->
+    <script>try { window.__pvBootSite = fetch("/api/catalog?view=site", { headers: { Accept: "application/json" } }).then(function (r) { if (!r.ok) throw new Error("boot site " + r.status); return r.json(); }); window.__pvBootSite.catch(function () {}); window.__pvBootHome = fetch("/api/catalog?view=home&chip=All&latestCount=6", { headers: { Accept: "application/json" } }).then(function (r) { if (!r.ok) throw new Error("boot home " + r.status); return r.json(); }); window.__pvBootHome.catch(function () {}); } catch (e) { /* prefetch unavailable; the app fetches normally */ }</script>
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="DESI PORN" />
     <meta name="twitter:description" content="Watch free videos in HD — trending, latest and top rated videos, models and channels, updated daily." />
