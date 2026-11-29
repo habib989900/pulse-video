@@ -1003,6 +1003,12 @@ export function buildRobotsTxt(base: string): string {
   return [
     "User-agent: *",
     "Allow: /",
+    /* The video/listing pages are a client shell whose content comes
+       from /api/catalog — Googlebot must be able to fetch it, or it
+       sees a blank page and calls the URL a Soft 404 (found in Search
+       Console 2026-11-29). The longer Allow wins over Disallow: /api/
+       for /api/catalog URLs; /api/actions (mutations) stays blocked. */
+    "Allow: /api/catalog",
     "Disallow: /api/",
     "Disallow: /panel",
     "Disallow: /history",
