@@ -422,12 +422,12 @@ function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, on
         )}
       </div>
       {/* Card info is exactly three lines: title (one line), channel +
-          models (wraps and grows as far as the models need — never
-          clipped), and the rating/views/age meta below. The channel
+          models (one line, cut with an ellipsis when there are too many
+          to fit), and the rating/views/age meta below. The channel
           shows even when a video has no models. */}
       <a href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); onOpen(v); }} className={`mt-2 line-clamp-1 text-left text-[13px] font-semibold leading-[1.35] text-white sm:text-sm ${wideCls}`}>{v.title}</a>
       {(channel || models.length > 0) && (
-        <div className={`mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-[13px] ${wideCls}`}>
+        <div className={`mt-0.5 truncate space-x-2 text-xs sm:text-[13px] ${wideCls}`}>
           {channel && (onOpenListing ? (
             <a href={routeForListing({ kind: "channel", name: channel })} onClick={(e) => { e.preventDefault(); onOpenListing({ kind: "channel", name: channel }); }} className="font-semibold text-[var(--dim)] transition hover:text-[var(--accent)]">{channel}</a>
           ) : (
