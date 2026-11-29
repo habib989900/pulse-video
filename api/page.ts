@@ -55,39 +55,74 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!shell) return res.redirect(302, "/");
   const id = typeof req.query.id === "string" ? req.query.id : "";
   const route = typeof req.query.route === "string" ? req.query.route : "";
+  const rawPath = typeof req.query.path === "string" ? req.query.path : "";
+  /* The catch-all rewrite passes the path (?path=:path*); a literal
+     ":path*" (rewrite did not expand) or an empty value means the
+     path is unknown to us — serve the shell with 200, never guess. */
+  const catchPath = rawPath && !rawPath.startsWith(":") ? rawPath.replace(/^\//, "") : "";
   let html = shell;
+  const send404 = () => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(404).send(html);
+  };
+  const send200 = () => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=60");
+    return res.status(200).send(html);
+  };
   if (route) {
     /* Taxonomy / feed / tab page: inject that page's own meta. An
-       unknown slug serves the plain shell (the client shows its 404). */
+       unknown slug is a real 404 (status 404, shell content) so the
+       client shows its 404 page and crawlers do not see a soft 404. */
     try {
       const payload = await getAdminPayload();
       const admin = parseAdminState(payload);
       const eff = buildEffective(admin);
       const brand = admin.texts.siteName || "DESI PORN";
       const meta = buildRoutePageMeta(siteBaseFromRequest(req), route, brand, eff);
-      if (meta) html = injectVideoMeta(html, meta);
+      if (!meta) return send404();
+      html = injectVideoMeta(html, meta);
     } catch (err) {
       console.error("[page] route meta failed, serving plain shell:", err instanceof Error ? err.message : err);
     }
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    return res.status(200).send(html);
+    return send200();
   }
   if (id) {
     try {
       const found = await getVideoForPage(id);
-      if (found) {
-        const meta = buildVideoPageMeta(siteBaseFromRequest(req), found.video, found.brand);
-        html = injectVideoMeta(shell, meta);
-      }
+      if (!found) return send404();
+      const meta = buildVideoPageMeta(siteBaseFromRequest(req), found.video, found.brand);
+      html = injectVideoMeta(shell, meta);
     } catch (err) {
       // Meta injection must never break the page: serve the plain
       // shell and log the failure.
       console.error("[page] meta injection failed, serving plain shell:", err instanceof Error ? err.message : err);
     }
+    return send200();
   }
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  // The meta changes when the admin edits the video, but the shell is
-  // the same for every visitor — cache briefly at the edge.
-  res.setHeader("Cache-Control", "public, max-age=60, s-maxage=60");
-  return res.status(200).send(html);
+  if (catchPath !== "" || rawPath !== "") {
+    /* Catch-all (vercel.json): every path not matched by an earlier
+       rewrite lands here. Known app routes get the shell with 200;
+       anything else is a real 404. */
+    return isKnownAppPath(catchPath) ? send200() : send404();
+  }
+  return send200();
+}
+
+/* Client routes the SPA itself serves (no server meta needed). Dead
+   routes that render the client's own 404 page (login, signup,
+   premium, membership) are NOT listed here — they 404. */
+function isKnownAppPath(path: string): boolean {
+  if (path === "") return true;
+  const [head = "", ...rest] = path.split("/");
+  const slug = rest.join("/");
+  if (head === "search") return true;
+  if (head === "files" && (slug === "sitemap.xml" || slug === "robots.txt")) return true;
+  if (["history", "panel", "terms", "privacy", "dmca", "2257", "about", "contact", "profile", "creators"].includes(head) && !slug) return true;
+  if (["categories", "models", "channels", "tags"].includes(head)) return true;
+  if (["video"].includes(head) && slug) return true;
+  if (["tag"].includes(head) && slug) return true;
+  if (["most-popular", "top-rated", "latest-updates", "longest", "recommended"].includes(head) && !slug) return true;
+  return false;
 }

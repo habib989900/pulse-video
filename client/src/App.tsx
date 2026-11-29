@@ -3,12 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ViewerState } from "./api";
 import { cardThumbUrl, fullThumbUrl, previewUrlFor } from "./thumb";
 import {
-  buildEffective, buildRobotsTxt, buildSitemapXml, fmtDur, fmtViews, isVideoFileUrl,
+  buildEffective, buildRobotsTxt, buildSitemapXml, cleanDesc, fmtDur, fmtViews, isVideoFileUrl,
   isoDateFromDays, isoDuration, parseAdminState, publicUrl, resolveEmbed, slugify, timeAgo,
 } from "../../lib/catalog";
 import type { AdCreative, AdminState, Video } from "../../lib/catalog";
 
-/* The admin panel is a separate chunk, loaded only when #/panel opens —
+/* The admin panel is a separate chunk, loaded only when /panel opens —
    the public site never downloads it. */
 const AdminPanel = lazy(() => import("./AdminPanel").then((m) => ({ default: m.AdminPanel })));
 
@@ -216,7 +216,7 @@ function Motif({ v, big }: { v: Video; big?: boolean }) {
   );
 }
 
-export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Video; rank?: number; wide?: boolean; badge?: string; priority?: boolean; forcePreview?: boolean }) {
+export function Thumb({ v, rank, wide, badge, priority, forcePreview, alt }: { v: Video; rank?: number; wide?: boolean; badge?: string; priority?: boolean; forcePreview?: boolean; alt?: string }) {
   /* Until the photo arrives, the tile's placeholder is ONLY a plain
      white background with the site logo centered on it — no tile art,
      no gradient, no motif behind the name (the owner asked for the
@@ -273,7 +273,7 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview }: { v: Vid
            would error and leave the placeholder up forever. */
         <video key={v.thumbnailUrl} ref={(el) => { mediaRef.current = el; }} referrerPolicy="no-referrer" src={v.thumbnailUrl} width={640} height={360} muted loop autoPlay playsInline preload="metadata" onLoadedData={() => setImgState("ok")} onError={() => setImgState("err")} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
       ) : (
-        <img key={v.thumbnailUrl} ref={(el) => { mediaRef.current = el; }} src={cardThumbUrl(v.thumbnailUrl) ?? v.thumbnailUrl} alt={v.title} width={392} height={294} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined} onLoad={() => setImgState("ok")} onError={(e) => { const full = fullThumbUrl((e.currentTarget as HTMLImageElement).src); if (full && (e.currentTarget as HTMLImageElement).src !== full) { (e.currentTarget as HTMLImageElement).src = full; return; } setImgState("err"); }} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} />
+        <img key={v.thumbnailUrl} ref={(el) => { mediaRef.current = el; }} src={cardThumbUrl(v.thumbnailUrl) ?? v.thumbnailUrl} alt={alt ?? v.title} width={392} height={294} loading={priority ? "eager" : "lazy"} decoding="async" fetchPriority={priority ? "high" : undefined} onLoad={() => setImgState("ok")} onError={(e) => { const full = fullThumbUrl((e.currentTarget as HTMLImageElement).src); if (full && (e.currentTarget as HTMLImageElement).src !== full) { (e.currentTarget as HTMLImageElement).src = full; return; } setImgState("err"); }} className={`absolute inset-0 h-full w-full object-cover ${priority ? "transition-none" : "transition-opacity duration-300"} ${imgState === "ok" ? "opacity-100" : "opacity-0"}`} />
       ))}
       {(hovered || forcePreview) && preview && imgState === "ok" && (
         <video referrerPolicy="no-referrer" src={preview} muted loop autoPlay playsInline preload="auto" onCanPlay={(e) => { e.currentTarget.style.opacity = "1"; }} style={{ opacity: 0, transition: "opacity .3s" }} className="absolute inset-0 h-full w-full object-cover" aria-hidden="true" />
@@ -364,25 +364,29 @@ function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, on
   return (
     <div ref={cardRef} className="group w-full text-left">
       <div className="relative">
-        <button type="button" onClick={() => { if (longPressed.current) { longPressed.current = false; return; } onOpen(v); }} onTouchStart={startPress} onTouchMove={movePress} onTouchEnd={cancelPress} onTouchCancel={cancelPress} onContextMenu={(e) => e.preventDefault()} className="block w-full select-none text-left transition duration-150 active:scale-[0.97] active:opacity-75" aria-label={`Watch: ${v.title}`}>
+        <a href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); if (longPressed.current) { longPressed.current = false; return; } onOpen(v); }} onTouchStart={startPress} onTouchMove={movePress} onTouchEnd={cancelPress} onTouchCancel={cancelPress} onContextMenu={(e) => e.preventDefault()} className="block w-full select-none text-left transition duration-150 active:scale-[0.97] active:opacity-75" aria-label={`Watch: ${v.title}`}>
           <Thumb v={v} rank={rank} wide={wide} badge={cardBadge} priority={priority} forcePreview={pressPreview} />
-        </button>
+        </a>
         {onToggleLike && (
           <button type="button" aria-label={liked ? "Unlike video" : "Like video"} aria-pressed={!!liked} onClick={(e) => { e.stopPropagation(); onToggleLike(); }} className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white shadow transition active:scale-90">
             <Icon n="heart" size={17} tone={liked ? "accent" : "default"} />
           </button>
         )}
       </div>
-      <button type="button" onClick={() => onOpen(v)} className={`mt-2 line-clamp-2 block text-left text-[13px] font-semibold leading-[1.35] text-white sm:text-sm ${wideCls}`}>{v.title}</button>
-      {models.length > 0 && (
+      {/* Card info is exactly three lines: title (one line), channel +
+          models (wraps and grows as far as the models need — never
+          clipped), and the rating/views/age meta below. The channel
+          shows even when a video has no models. */}
+      <a href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); onOpen(v); }} className={`mt-2 line-clamp-1 block text-left text-[13px] font-semibold leading-[1.35] text-white sm:text-sm ${wideCls}`}>{v.title}</a>
+      {(channel || models.length > 0) && (
         <div className={`mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-[13px] ${wideCls}`}>
           {channel && (onOpenListing ? (
-            <button type="button" onClick={() => onOpenListing({ kind: "channel", name: channel })} className="font-semibold text-[var(--dim)] transition hover:text-[var(--accent)]">{channel}</button>
+            <a href={routeForListing({ kind: "channel", name: channel })} onClick={(e) => { e.preventDefault(); onOpenListing({ kind: "channel", name: channel }); }} className="font-semibold text-[var(--dim)] transition hover:text-[var(--accent)]">{channel}</a>
           ) : (
             <span className="font-semibold text-[var(--dim)]">{channel}</span>
           ))}
           {models.map((m) => (onOpenListing ? (
-            <button key={m} type="button" onClick={() => onOpenListing({ kind: "creator", name: m })} className="font-medium text-[var(--accent)] transition hover:underline">{m}</button>
+            <a key={m} href={routeForListing({ kind: "creator", name: m })} onClick={(e) => { e.preventDefault(); onOpenListing({ kind: "creator", name: m }); }} className="font-medium text-[var(--accent)] transition hover:underline">{m}</a>
           ) : (
             <span key={m} className="font-medium text-[var(--accent)]">{m}</span>
           )))}
@@ -783,7 +787,7 @@ function PrerollAd({ ad, onDone }: { ad: AdCreative; onDone: () => void }) {
         {ad.kind === "video" && ad.mediaUrl.trim() ? (
           <video src={ad.mediaUrl} autoPlay muted playsInline onEnded={onDone} onError={() => setLeft(0)} className="h-full w-full object-contain" />
         ) : (
-          <img src={ad.mediaUrl} alt="Advertisement" className="h-full w-full object-contain" />
+          <img src={ad.mediaUrl} alt="Advertisement" loading="lazy" decoding="async" className="h-full w-full object-contain" />
         )}
       </button>
       <div className="flex shrink-0 items-center justify-between bg-black px-3 py-2.5 text-white">
@@ -1809,20 +1813,30 @@ function Pagination({ page, total, onChange, nextLabel = "Next", hideNext = fals
       {nums.map((p, i) => p === "…" ? (
         <span key={`e${i}`} className="px-1 text-[var(--dim)]">…</span>
       ) : (
-        <button key={p} type="button" aria-label={`Page ${p}`} aria-current={page === p ? "page" : undefined} onClick={() => onChange(p)} className={`h-10 min-w-10 rounded-xl px-2 text-sm font-bold transition active:scale-95 ${page === p ? "bg-white text-black" : "bg-[var(--surface2)] text-white"}`}>{p}</button>
+        <a key={p} href={pageHref(p)} aria-label={`Page ${p}`} aria-current={page === p ? "page" : undefined} onClick={(e) => { e.preventDefault(); onChange(p); }} className={`flex h-10 min-w-10 items-center justify-center rounded-xl px-2 text-sm font-bold transition active:scale-95 ${page === p ? "bg-white text-black" : "bg-[var(--surface2)] text-white"}`}>{p}</a>
       ))}
-      {!hideNext && <button type="button" aria-label="Next page" disabled={page >= total} onClick={() => onChange(Math.min(total, page + 1))} className="h-10 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40">{nextLabel}</button>}
+      {!hideNext && (page >= total ? (
+        <span aria-label="Next page" className="flex h-10 cursor-not-allowed items-center rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white opacity-40">{nextLabel}</span>
+      ) : (
+        <a href={pageHref(Math.min(total, page + 1))} aria-label="Next page" onClick={(e) => { e.preventDefault(); onChange(Math.min(total, page + 1)); }} className="flex h-10 items-center rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white transition active:scale-95">{nextLabel}</a>
+      ))}
     </nav>
   );
 }
 
-function NextButton({ onClick, disabled, label = "Next" }: { onClick: () => void; disabled?: boolean; label?: string }) {
+function NextButton({ onClick, disabled, label = "Next", href }: { onClick: () => void; disabled?: boolean; label?: string; href?: string }) {
   if (disabled) return null;
   return (
     <div className="mx-auto w-full max-w-[760px]">
-      <button type="button" onClick={onClick} aria-label={label === "Next" ? "Next page" : label} className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-4 font-display text-base font-black text-white shadow-[0_8px_24px_rgba(244,63,94,.35)] transition active:scale-[0.98] sm:mx-auto sm:max-w-[440px]">
-        {label} <span aria-hidden="true">→</span>
-      </button>
+      {href ? (
+        <a href={href} onClick={(e) => { e.preventDefault(); onClick(); }} aria-label={label === "Next" ? "Next page" : label} className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-4 font-display text-base font-black text-white shadow-[0_8px_24px_rgba(244,63,94,.35)] transition active:scale-[0.98] sm:mx-auto sm:max-w-[440px]">
+          {label} <span aria-hidden="true">→</span>
+        </a>
+      ) : (
+        <button type="button" onClick={onClick} aria-label={label === "Next" ? "Next page" : label} className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-4 font-display text-base font-black text-white shadow-[0_8px_24px_rgba(244,63,94,.35)] transition active:scale-[0.98] sm:mx-auto sm:max-w-[440px]">
+          {label} <span aria-hidden="true">→</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -1831,26 +1845,23 @@ function NextButton({ onClick, disabled, label = "Next" }: { onClick: () => void
 
 type Tab = "home" | "categories" | "tags" | "creators" | "profile" | "channels";
 type Listing = { kind: "tag" | "category" | "creator" | "channel" | "feed" | "search"; name: string };
+
+/* Real links for crawlers (2026-11-29): every in-app navigation renders
+   as an <a> with the clean URL it opens. A plain click still runs the
+   SPA nav (preventDefault + the same handler), while middle-click /
+   long-press / "open in new tab" follow the href natively — and a
+   crawler that never runs JS still finds every page. */
+const routeForTab = (t: Tab): string => t === "home" ? "/" : t === "creators" ? "/models" : `/${t}`;
+const routeForListing = (l: Listing): string => {
+  const feedRoutes: Record<string, string> = { Trending: "/most-popular", "Top rated": "/top-rated", New: "/latest-updates", Longest: "/longest", Recommended: "/recommended" };
+  return l.kind === "feed" ? (feedRoutes[l.name] ?? "/") : l.kind === "category" ? `/categories/${slugify(l.name)}` : l.kind === "creator" ? `/models/${slugify(l.name)}` : l.kind === "channel" ? `/channels/${slugify(l.name)}` : l.kind === "search" ? `/search/${slugify(l.name)}` : `/tag/${slugify(l.name)}`;
+};
+const routeForVideo = (v: Video): string => `/video/${v.id}`;
+const pageHref = (p: number): string => p <= 1 ? window.location.pathname : `${window.location.pathname}?page=${p}`;
 type Filters = { len: string; quality: string; added: string; incl: string[]; excl: string[] };
 const NO_FILTERS: Filters = { len: "Any", quality: "Any", added: "Any time", incl: [], excl: [] };
 const PAGE_SIZE = 12;
 
-/* The reverse of publicUrl, used once on load — kept here
-   because it reads window.location (client-only). */
-const pathRoute = (): string | null => {
-  const segs = window.location.pathname.split("/").filter((s) => s.length > 0);
-  const last = segs[segs.length - 1] ?? "";
-  const prev = segs[segs.length - 2] ?? "";
-  const pairHeads = ["video", "categories", "models", "channels", "tag", "search"];
-  if (pairHeads.includes(prev) && last) {
-    let slug = last;
-    try { slug = decodeURIComponent(last); } catch { /* keep the raw segment */ }
-    return `/${prev}/${slug}`;
-  }
-  const singleHeads = ["most-popular", "top-rated", "latest-updates", "longest", "recommended", "categories", "models", "channels", "tags", "creators", "profile", "history", "sitemap.xml", "robots.txt"];
-  if (singleHeads.includes(last)) return `/${last}`;
-  return null;
-};
 
 
 /* Admin tokens are `exp.signature` with exp a plain ms timestamp.
@@ -2050,11 +2061,6 @@ export function App() {
   }, [current?.id]);
   const scrollMem = useRef(new Map<string, number>());
   const wantRestore = useRef(false);
-  /* Set by nav() before it changes the hash. A hash assignment also fires
-     popstate in the browser, and that popstate must NOT be mistaken for
-     browser Back — only a popstate with no forward navigation in flight
-     is a real Back that may restore scroll. */
-  const forwardNav = useRef(false);
   const loadTimer = useRef<number | undefined>(undefined);
   const searchTimer = useRef<number | undefined>(undefined);
 
@@ -2078,7 +2084,7 @@ export function App() {
   const CHANNELS = eff.channels;
   const TAGS = eff.tags;
   const byId = (id: string) => VIDEOS.find((v) => v.id === id);
-  /* The hash-routing effect is registered once on mount, so its applyHash
+  /* The hash-routing effect is registered once on mount, so its applyRoute
      closure would forever see the first render's catalog (from before the
      admin state finished loading). Route lookups therefore read through
      this ref, which always holds the latest effective data. */
@@ -2111,7 +2117,7 @@ export function App() {
     setAdminView(false);
     setSaveError("");
     flash("Admin session expired — type the admin code in the search box to open the panel again");
-    window.location.hash = "#/";
+    nav("/");
   };
   const reloadPanel = () => {
     void adminFullQ.refetch().then((r) => {
@@ -2326,27 +2332,34 @@ export function App() {
     /* An explicit click navigation always starts at the top — cancel any
        pending back-scroll restore so it cannot override this navigation. */
     wantRestore.current = false;
-    forwardNav.current = true;
     scrollTopInstant();
     setNavLoading(true);
     window.clearTimeout(loadTimer.current);
     loadTimer.current = window.setTimeout(() => setNavLoading(false), 450);
-    const hash = `#${path}`;
-    if (window.location.hash !== hash) window.location.hash = hash;
-    /* The hash change renders the new view a beat later — land on its top. */
+    /* Clean-URL routing (2026-11-29): the address is a real path
+       (/video/<id>), updated with pushState — the hash is never
+       written, so a clean URL can no longer double into
+       /video/<id>#/video/<id>. pushState fires no event, so the route
+       is applied synchronously here. */
+    const url = path.startsWith("/") ? path : `/${path}`;
+    if (window.location.pathname + window.location.search !== url) window.history.pushState(null, "", url);
+    applyRoute();
+    /* The route change renders the new view a beat later — land on its top. */
     requestAnimationFrame(() => scrollTopInstant());
     window.setTimeout(() => scrollTopInstant(), 60);
   };
   const resetViews = () => { setNotFound(false); setRoutePending(false); setHistoryView(false); setAdminView(false); setFileView(null); setLegalView(null); };
-  /* Pagination navigation: rewrite only the ?page= of the current hash
-     (route untouched). Page 1 omits the param. The
-     hashchange listener runs applyHash, which sets listPage. */
+  /* Pagination navigation: rewrite only the ?page= of the current URL
+     (route untouched). Page 1 omits the param. The route is applied
+     synchronously after pushState, which sets listPage. */
   const goPage = (p: number) => {
-    const h = window.location.hash.replace(/[?&]page=\d+/g, "").replace(/[?&]$/, "");
-    const next = p > 1 ? `${h}${h.includes("?") ? "&" : "?"}page=${p}` : h;
-    if (next === window.location.hash) return;
-    forwardNav.current = true;
-    window.location.hash = next;
+    const url = new URL(window.location.href);
+    if (p > 1) url.searchParams.set("page", String(p));
+    else url.searchParams.delete("page");
+    const next = `${url.pathname}${url.search}`;
+    if (next === window.location.pathname + window.location.search) return;
+    window.history.pushState(null, "", next);
+    applyRoute();
   };
   const openVideo = (v: Video) => {
     resetViews();
@@ -2429,13 +2442,18 @@ export function App() {
      the server confirms the match and issues a session token; every
      save/reset then presents that token and is re-checked server-side.
      There is no admin link anywhere on the public site, and the
-     #/panel hash (handled in applyHash below) merely restores a panel
+     #/panel hash (handled in applyRoute below) merely restores a panel
      whose token this browser already holds — the route alone opens
      nothing and changes nothing. */
   const showAdmin = () => { setAdminView(true); setNotFound(false); setHistoryView(false); setCurrent(null); setListing(null); setAdminMountKey((k) => k + 1); };
   const goAdmin = () => {
     showAdmin();
-    if (window.location.hash !== "#/panel") { forwardNav.current = true; window.location.hash = "#/panel"; }
+    /* Push the clean /panel URL without routing synchronously: the
+       token state may not have synced to adminTokenRef yet, and a
+       synchronous route check would see the old (empty) token and
+       close the panel again. The panel state is already set above;
+       the route is re-checked on the next navigation or reload. */
+    if (window.location.pathname !== "/panel") window.history.pushState(null, "", "/panel");
     scrollTopInstant();
   };
   const tryAdminCode = async (raw: string): Promise<boolean> => {
@@ -2447,14 +2465,17 @@ export function App() {
   };
 
   const titleCase = (s: string) => s.split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-  const applyHash = () => {
-    let raw = window.location.hash.replace(/^#\/?/, "");
-    /* Pagination lives in the URL (?page=N) so a page is a real route:
-       Back works, pages are shareable, and listPage can never be lost
-       to a state reset — the router sets it on every hash change. */
-    const pageM = raw.match(/[?&]page=(\d+)/);
+  /* Clean-URL router (2026-11-29): the route is the real path
+     (/video/<id>, /categories/<slug>, /most-popular …), read from
+     location.pathname — the hash is never read or written any more,
+     except for the one-time legacy redirect in the mount effect.
+     Pagination lives in the query (?page=N) so a page is a real route:
+     Back works, pages are shareable, and listPage can never be lost
+     to a state reset — the router sets it on every navigation. */
+  const applyRoute = () => {
+    const raw = window.location.pathname.replace(/^\//, "");
+    const pageM = window.location.search.match(/[?&]page=(\d+)/);
     const hashPage = pageM ? Math.max(1, parseInt(pageM[1] ?? "1", 10)) : 1;
-    raw = raw.replace(/[?&]page=\d+/g, "").replace(/[?&]$/, "");
     setListPage(hashPage);
     const [head = "", ...rest] = raw.split("/");
     const slug = decodeURIComponent(rest.join("/") || "");
@@ -2475,9 +2496,9 @@ export function App() {
        load failed), a miss is a real 404. Route heads that can never
        come from admin data (membership, unknown heads) 404 at once. */
     const miss = () => { if (!adminReadyRef.current) setRoutePending(true); else setNotFound(true); };
-    /* The #/panel route only restores a panel session this browser has
+    /* The /panel route only restores a panel session this browser has
        already verified with the server (its token sits in
-       sessionStorage). There is deliberately no #/admin route and no
+       sessionStorage). There is deliberately no /admin route and no
        link to the panel anywhere on the public site. */
     if (head === "panel") {
       const t = adminTokenRef.current;
@@ -2512,8 +2533,9 @@ export function App() {
     if (head === "search") { clear(); if (slug) { const q = fromSlug(slug); setListing({ kind: "search", name: q }); setQuery(q); setCurrent(null); setTab("home"); } return; }
     if (head === "tag") { clear(); if (slug) { const t = effRef.current.tags.find((x) => slugify(x.name) === slug); if (t) { setListing({ kind: "tag", name: t.name }); setCurrent(null); setTab("home"); } else miss(); } return; }
     /* Generated SEO files, rendered as pages so the owner can open,
-       copy or download them: #/sitemap.xml and #/robots.txt. */
-    if (head === "sitemap.xml" || head === "robots.txt") { clear(); setFileView(head === "sitemap.xml" ? "sitemap" : "robots"); setCurrent(null); setListing(null); setTab("home"); return; }
+       copy or download them: /files/sitemap.xml and /files/robots.txt
+       (NOT /sitemap.xml — that is the real file for crawlers). */
+    if (head === "files" && (slug === "sitemap.xml" || slug === "robots.txt")) { clear(); setFileView(slug === "sitemap.xml" ? "sitemap" : "robots"); setCurrent(null); setListing(null); setTab("home"); return; }
     setNotFound(true);
   };
 
@@ -2533,18 +2555,23 @@ export function App() {
        browser Back restores. The browser must not restore on its own. */
     try { window.history.scrollRestoration = "manual"; } catch { /* older browser */ }
     /* A stored admin token whose exp already passed is dead — drop it
-       (sessionStorage + state) so #/panel cannot restore a session
+       (sessionStorage + state) so /panel cannot restore a session
        the server would refuse. */
     if (adminTokenRef.current && tokenExpired(adminTokenRef.current)) setAdminToken(null);
-    applyHash();
-    /* Opened directly at a published path URL (from the sitemap, a
-       canonical or a shared link) with no hash route set: translate
-       the path into the hash route it names; the hashchange listener
-       then applies it like any other navigation. */
-    if (!window.location.hash.replace(/^#\/?/, "")) {
-      const pr = pathRoute();
-      if (pr) { forwardNav.current = true; window.location.hash = `#${pr}`; }
+    /* Legacy hash URLs (#/video/<id>, #/most-popular …) from before
+       the clean-URL migration: replace the address with the clean
+       path (no extra history entry) and route from it. The hash is
+       never written again, so a clean URL can no longer double into
+       /video/<id>#/video/<id>. A ?page= inside the old hash is
+       carried over to the clean query. Only a hash that names a real
+       route is redirected — any other fragment (an in-page anchor)
+       is left alone. */
+    const legacy = window.location.hash.replace(/^#\/?/, "");
+    if (legacy && /^(video|categories|models|channels|tags?|creators|profile|history|most-popular|top-rated|latest-updates|longest|recommended|search|terms|privacy|dmca|2257|about|contact|panel|login|signup|membership|files|sitemap\.xml|robots\.txt)(\/|$|\?)/.test(legacy)) {
+      const [lp, lq] = legacy.split("?");
+      window.history.replaceState(null, "", `/${lp}${lq ? `?${lq}` : window.location.search}`);
     }
+    applyRoute();
     /* If the shell kept the admin fragment on the outer page's address
        instead of this page's own hash, a same-origin parent still lets
        us read it — send it to the server for verification like any
@@ -2558,30 +2585,19 @@ export function App() {
       }
     } catch { /* cross-origin parent — nothing to read */ }
     scrollTopInstant();
-    const onHash = () => {
-      const wasForward = forwardNav.current;
-      forwardNav.current = false;
-      applyHash();
-      /* A hash change is a new page unless it came from browser Back
-         (popstate sets wantRestore first) — never keep the old scroll.
-         A forward navigation started by nav() always lands at the top,
-         even though its hash assignment also fired popstate. */
-      if (wasForward) wantRestore.current = false;
-      if (!wantRestore.current) {
-        scrollTopInstant();
-        requestAnimationFrame(() => scrollTopInstant());
-      }
-    };
-    const onPop = () => { if (!forwardNav.current) wantRestore.current = true; };
-    window.addEventListener("hashchange", onHash);
+    /* Back/Forward only: pushState (nav) fires no event, so every
+       popstate here is a real browser Back/Forward — route from the
+       URL and let the viewKey effect restore the saved scroll
+       position (wantRestore), never force the top. */
+    const onPop = () => { wantRestore.current = true; applyRoute(); };
     window.addEventListener("popstate", onPop);
-    return () => { window.removeEventListener("hashchange", onHash); window.removeEventListener("popstate", onPop); };
+    return () => { window.removeEventListener("popstate", onPop); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /* A deep link to an admin-added video/category/model/tag cannot
      resolve on the very first pass, before getAdminState returns.
-     While the admin data is still loading, applyHash waits
+     While the admin data is still loading, applyRoute waits
      (routePending) instead of 404ing; once the data lands — or the
      load fails — the route is re-resolved, and a miss then is a
      real 404. */
@@ -2592,7 +2608,7 @@ export function App() {
   const routePendingRef = useRef(false);
   useEffect(() => { routePendingRef.current = routePending; }, [routePending]);
   useEffect(() => {
-    if ((adminQ.data || adminQ.isError) && (notFoundRef.current || routePendingRef.current)) applyHash();
+    if ((adminQ.data || adminQ.isError) && (notFoundRef.current || routePendingRef.current)) applyRoute();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adminQ.data, adminQ.isError]);
 
@@ -2879,7 +2895,7 @@ export function App() {
   };
   const listingCount = (_l: Listing, list: Video[]): string => `${list.length} video${list.length === 1 ? "" : "s"}`;
   const listingHeading = (l: Listing): string => {
-    if (l.kind === "feed") return l.name === "Trending" ? "Most Viewed Videos" : l.name === "Top rated" ? "Top Rated Videos" : l.name === "New" ? "New Videos" : l.name === "Recommended" ? "Recommended Videos" : "Longest Videos";
+    if (l.kind === "feed") return l.name === "Trending" ? "Top Trending Videos" : l.name === "Top rated" ? "Top Rated Collection" : l.name === "New" ? "Just Added Videos" : l.name === "Recommended" ? "Recommended Videos" : "Longest Videos";
     if (l.kind === "tag") return `Videos tagged “${l.name}”`;
     if (l.kind === "search") return `${l.name} Videos`;
     if (l.kind === "creator" || l.kind === "channel") return l.name;
@@ -2989,7 +3005,7 @@ export function App() {
       legalView ? (legalView === "terms" ? "/terms" : legalView === "privacy" ? "/privacy" : legalView === "dmca" ? "/dmca" : legalView === "about" ? "/about" : legalView === "contact" ? "/contact" : "/2257") :
       adminView ? "/panel" :
       historyView ? "/history" :
-      fileView ? (fileView === "sitemap" ? "/sitemap.xml" : "/robots.txt") :
+      fileView ? (fileView === "sitemap" ? "/files/sitemap.xml" : "/files/robots.txt") :
       current ? `/video/${current.id}` :
       listing ? (listing.kind === "feed" ? (feedRoutes[listing.name] ?? "/") : listing.kind === "category" ? `/categories/${slugify(listing.name)}` : listing.kind === "creator" ? `/models/${slugify(listing.name)}` : listing.kind === "channel" ? `/channels/${slugify(listing.name)}` : listing.kind === "search" ? `/search/${slugify(listing.name)}` : `/tag/${slugify(listing.name)}`) :
       tab === "home" ? "/" : tab === "creators" ? "/models" : `/${tab}`;
@@ -3007,7 +3023,7 @@ export function App() {
 
     let desc = seo.metaDescription;
     if (current) {
-      desc = current.seoDescription || current.description ||
+      desc = cleanDesc(current.seoDescription) || cleanDesc(current.description) ||
         `${current.title} — watch in HD on ${brand}. ${current.category} video${current.creator ? ` featuring ${current.creator}` : ""}${current.tags.length ? `. Tags: ${current.tags.slice(0, 6).join(", ")}` : ""}.`;
     } else if (listing) {
       const n = listingVideos(listing).length;
@@ -3213,6 +3229,7 @@ export function App() {
           onReset={() => { if (saveAdmin.isPending || resetAdmin.isPending) return; resetAdmin.mutate(); }}
           onExit={() => goTab("home")}
           onOpenVideo={openVideo}
+          onOpenFile={(k) => nav(k === "sitemap" ? "/files/sitemap.xml" : "/files/robots.txt")}
           flash={flash}
           theme={theme}
           onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -3238,21 +3255,21 @@ export function App() {
       <header className={`sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/95 pt-safe backdrop-blur transition-transform duration-300 ${chromeHidden ? "-translate-y-full" : ""} ${searchOpen ? "min-h-[150px]" : "min-h-[92px] md:min-h-[150px]"}`}>
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5">
           <button type="button" aria-label="Open menu" onClick={() => setDrawer(true)} className="p-1.5 text-white transition active:scale-90"><Icon n="menu" size={28} tone="accent" /></button>
-          <button type="button" aria-label="DESI PORN home" onClick={() => goTab("home")} className="flex shrink-0 items-center transition active:scale-[0.97]">
+          <a  href={routeForTab("home")} aria-label="DESI PORN home"  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="flex shrink-0 items-center transition active:scale-[0.97]">
             <LogoText text={texts.logoText ?? "DESI PORN"} />
-          </button>
+          </a>
           <nav className="ml-3 hidden items-center gap-4 text-sm font-semibold text-zinc-200 xl:flex" aria-label="Sections">
-            <button type="button" onClick={() => openListing({ kind: "feed", name: "New" })} className="py-1 hover:text-white">Videos</button>
-            <button type="button" onClick={() => goTab("categories")} className="py-1 hover:text-white">Categories</button>
-            <button type="button" onClick={() => goTab("creators")} className="py-1 hover:text-white">Models</button>
-            <button type="button" onClick={() => goTab("channels")} className="py-1 hover:text-white">Channels</button>
-            <button type="button" onClick={openHistory} className="py-1 hover:text-white">History</button>
+            <a  href={routeForListing({ kind: "feed", name: "New" })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "feed", name: "New" }); }} className="py-1 hover:text-white">Videos</a>
+            <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="py-1 hover:text-white">Categories</a>
+            <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="py-1 hover:text-white">Models</a>
+            <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="py-1 hover:text-white">Channels</a>
+            <a href="/history" onClick={(e) => { e.preventDefault(); openHistory(); }} className="py-1 hover:text-white">History</a>
           </nav>
           <div className="ml-auto flex items-center gap-1 md:gap-3">
             <button type="button" aria-label={searchOpen ? "Close search" : "Search"} aria-expanded={searchOpen} onClick={() => { if (searchOpen) { setQuery(""); setSuggOpen(false); } setSearchOpen(!searchOpen); }} className="p-1.5 text-white transition active:scale-90 md:hidden"><Icon n="search" size={21} tone="accent" /></button>
             <button type="button" aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} aria-pressed={theme === "light"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="p-1.5 text-white transition active:scale-90"><Icon n={theme === "dark" ? "sun" : "moon"} size={21} tone="accent" /></button>
-            <button type="button" aria-label="Watch history" onClick={openHistory} className="p-1.5 text-white transition active:scale-90"><Icon n="history" tone="accent" /></button>
-            <button type="button" aria-label="Your profile" onClick={() => goTab("profile")} className="p-1.5 text-white transition active:scale-90"><Icon n="user" tone="accent" /></button>
+            <a href="/history" aria-label="Watch history" onClick={(e) => { e.preventDefault(); openHistory(); }} className="p-1.5 text-white transition active:scale-90"><Icon n="history" tone="accent" /></a>
+            <a  href={routeForTab("profile")} aria-label="Your profile"  onClick={(e) => { e.preventDefault(); goTab("profile"); }} className="p-1.5 text-white transition active:scale-90"><Icon n="user" tone="accent" /></a>
           </div>
         </div>
         <div className={`mx-auto max-w-6xl px-4 pb-3 ${searchOpen ? "block" : "hidden md:block"}`}>
@@ -3270,13 +3287,13 @@ export function App() {
                   <div>
                     <p className="px-4 pb-1 pt-1 text-[11px] font-black uppercase tracking-wider text-[var(--dim)]">Videos</p>
                     {suggestions.videos.map((v) => (
-                      <button key={v.id} type="button" onClick={() => { setSuggOpen(false); setQuery(""); openVideo(v); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
+                      <a key={v.id} href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); setSuggOpen(false); setQuery(""); openVideo(v); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
                         {cardThumbUrl(v.thumbnailUrl) ? <img src={cardThumbUrl(v.thumbnailUrl) ?? undefined} alt="" className="h-10 w-14 shrink-0 rounded-lg object-cover" loading="lazy" /> : <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg bg-[var(--surface2)] text-[10px] font-black text-white">PULSE</span>}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold text-white">{v.title}</span>
                           <span className="block text-xs text-[var(--dim)]">{fmtViews(v.views)} views · {fmtDur(v.durationSec)}</span>
                         </span>
-                      </button>
+                      </a>
                     ))}
                   </div>
                 )}
@@ -3284,13 +3301,13 @@ export function App() {
                   <div>
                     <p className="px-4 pb-1 pt-2 text-[11px] font-black uppercase tracking-wider text-[var(--dim)]">Models</p>
                     {suggestions.models.map((c) => (
-                      <button key={c.name} type="button" onClick={() => { setSuggOpen(false); setQuery(""); openListing({ kind: "creator", name: c.name }); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
+                      <a key={c.name} href={routeForListing({ kind: "creator", name: c.name })} onClick={(e) => { e.preventDefault(); setSuggOpen(false); setQuery(""); openListing({ kind: "creator", name: c.name }); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
                         <Avatar name={c.name} g={c.g} size={32} photo={c.photo} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold text-white">{c.name}</span>
                           <span className="block text-xs text-[var(--dim)]">{c.videos} videos</span>
                         </span>
-                      </button>
+                      </a>
                     ))}
                   </div>
                 )}
@@ -3298,10 +3315,10 @@ export function App() {
                   <div>
                     <p className="px-4 pb-1 pt-2 text-[11px] font-black uppercase tracking-wider text-[var(--dim)]">Tags</p>
                     {suggestions.tags.map((t) => (
-                      <button key={t} type="button" onClick={() => { setSuggOpen(false); setQuery(""); openListing({ kind: "tag", name: t }); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
+                      <a key={t} href={routeForListing({ kind: "tag", name: t })} onClick={(e) => { e.preventDefault(); setSuggOpen(false); setQuery(""); openListing({ kind: "tag", name: t }); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface2)] text-sm font-black text-[var(--accent)]">#</span>
                         <span className="min-w-0 flex-1 truncate text-sm font-semibold capitalize text-white">{t}</span>
-                      </button>
+                      </a>
                     ))}
                   </div>
                 )}
@@ -3342,10 +3359,10 @@ export function App() {
           <section className="pt-10 text-center" aria-label="Page not found">
             <h1 className="font-display text-2xl font-black text-white">Page not found</h1>
             <p className="mt-2 text-[var(--dim)]">This page does not exist or was removed.</p>
-            <button type="button" onClick={() => goTab("home")} className="mt-5 rounded-full bg-[var(--accent)] px-8 py-3 font-bold text-white transition active:scale-95">Home</button>
+            <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="mt-5 rounded-full bg-[var(--accent)] px-8 py-3 font-bold text-white transition active:scale-95">Home</a>
             <nav className="mx-auto mt-9 flex max-w-lg flex-wrap justify-center gap-x-5 gap-y-2.5" aria-label="Categories">
               {CATEGORIES.slice(0, 12).map((c) => (
-                <button key={c.name} type="button" onClick={() => openListing({ kind: "category", name: c.name })} className="py-1 text-sm text-zinc-300">{c.name}</button>
+                <a key={c.name}  href={routeForListing({ kind: "category", name: c.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: c.name }); }} className="py-1 text-sm text-zinc-300">{c.name}</a>
               ))}
             </nav>
           </section>
@@ -3371,7 +3388,7 @@ export function App() {
           </section>
         )}
 
-        {/* ===== GENERATED SEO FILES (#/sitemap.xml, #/robots.txt) ===== */}
+        {/* ===== GENERATED SEO FILES (/files/sitemap.xml, /files/robots.txt) ===== */}
         {!notFound && fileView && (() => {
           const base = siteBase();
           const text = fileView === "sitemap" ? buildSitemapXml(base, eff) : buildRobotsTxt(base);
@@ -3382,13 +3399,13 @@ export function App() {
               <h1 className="font-display text-xl font-black text-white sm:text-2xl">{name}</h1>
               <p className="mt-1 text-sm text-[var(--dim)]">
                 {fileView === "sitemap"
-                  ? <>Generated from the live catalog — {urlCount} URLs ({eff.videos.length} videos, {eff.categories.length} categories, {eff.creators.length} models, {eff.channels.length} channels, {eff.tags.length} tags). New videos and taxonomy appear here automatically. The URLs are real paths with no # fragment, because crawlers strip fragments and would see every URL as the home page; opening one of these paths in the app resolves to the same page the site&rsquo;s own hash links open. This page is the in-app preview: download the file and, if the site is hosted on a domain with real paths, place it at the root as /sitemap.xml so crawlers can fetch it.</>
+                  ? <>Generated from the live catalog — {urlCount} URLs ({eff.videos.length} videos, {eff.categories.length} categories, {eff.creators.length} models, {eff.channels.length} channels, {eff.tags.length} tags). New videos and taxonomy appear here automatically. The URLs are real clean paths with no # fragment, because crawlers strip fragments and would see every URL as the home page; opening one of these paths resolves to the same page. This page is the in-app preview: download the file and place it at the root as /sitemap.xml so crawlers can fetch it.</>
                   : <>No # anywhere in this file: in robots.txt a # starts a comment, so the old Disallow: /#/… lines were each read as Disallow: / — blocking the whole site. The file now allows everything and points crawlers to the sitemap. This page is the in-app preview: this site is served as a single page, so if the site is hosted on a domain with real paths, place the downloaded robots.txt and sitemap.xml at the domain root.</>}
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <button type="button" onClick={() => downloadTextFile(name, text, fileView === "sitemap" ? "application/xml" : "text/plain")} className="rounded-full bg-[var(--accent)] px-6 py-3 font-display text-sm font-black text-white transition active:scale-95">Download {name}</button>
                 <button type="button" onClick={() => { void navigator.clipboard?.writeText(text).then(() => flash(`${name} copied`), () => flash("Copy failed — select the text below instead")); }} className="rounded-full border border-[var(--border)] px-6 py-3 text-sm font-bold text-white transition active:scale-95">Copy</button>
-                <button type="button" onClick={() => goTab("home")} className="rounded-full border border-[var(--border)] px-6 py-3 text-sm font-bold text-white transition active:scale-95">Back to site</button>
+                <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="rounded-full border border-[var(--border)] px-6 py-3 text-sm font-bold text-white transition active:scale-95">Back to site</a>
               </div>
               <pre className="mt-5 max-h-[60vh] overflow-auto whitespace-pre-wrap break-all rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs leading-relaxed text-zinc-200">{text}</pre>
             </section>
@@ -3419,9 +3436,9 @@ export function App() {
         {!notFound && !historyView && current && (
           <section aria-label="Video player" className="pt-4">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 pb-3 text-[13px] text-[var(--dim)]">
-              <button type="button" onClick={() => goTab("home")} className="py-0.5 hover:text-white">Home</button>
+              <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-0.5 hover:text-white">Home</a>
               <span aria-hidden="true">/</span>
-              <button type="button" onClick={() => openListing({ kind: "category", name: current.category })} className="py-0.5 hover:text-white">{current.category}</button>
+              <a  href={routeForListing({ kind: "category", name: current.category })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: current.category }); }} className="py-0.5 hover:text-white">{current.category}</a>
               <span aria-hidden="true">/</span>
               <span className="line-clamp-1 max-w-[55%] text-zinc-300">{current.title}</span>
             </nav>
@@ -3496,18 +3513,18 @@ export function App() {
 
             {current.creator && (
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-              <button type="button" onClick={() => openListing({ kind: "creator", name: current.creator })} className="flex items-center gap-2.5 transition active:scale-[0.97]" aria-label={`More videos by ${current.creator}`}>
+              <a  href={routeForListing({ kind: "creator", name: current.creator })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: current.creator }); }} className="flex items-center gap-2.5 transition active:scale-[0.97]" aria-label={`More videos by ${current.creator}`}>
                 {(() => { const c = CREATORS.find((x) => x.name === current.creator); return c ? <Avatar name={c.name} g={c.g} size={40} photo={c.photo} /> : null; })()}
                 <span className="text-left"><span className="block text-sm font-bold text-white">{current.creator}</span><span className="block text-xs text-[var(--dim)]">Model</span></span>
-              </button>
+              </a>
             </div>
             )}
 
             <div className="mt-4">
               <div ref={tagsRef} className={`flex flex-wrap items-center gap-x-4 gap-y-2 text-sm ${tagsOpen ? "" : "max-h-6 overflow-hidden"}`}>
-                <button type="button" onClick={() => openListing({ kind: "category", name: current.category })} className="py-0.5 font-medium text-zinc-300 transition hover:text-[var(--accent)]">{current.category}</button>
+                <a  href={routeForListing({ kind: "category", name: current.category })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: current.category }); }} className="py-0.5 font-medium text-zinc-300 transition hover:text-[var(--accent)]">{current.category}</a>
                 {current.tags.map((t) => (
-                  <button key={t} type="button" onClick={() => openListing({ kind: "tag", name: t })} className="py-0.5 font-medium capitalize text-zinc-300 transition hover:text-[var(--accent)]">{t}</button>
+                  <a key={t}  href={routeForListing({ kind: "tag", name: t })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "tag", name: t }); }} className="py-0.5 font-medium capitalize text-zinc-300 transition hover:text-[var(--accent)]">{t}</a>
                 ))}
               </div>
               {(tagsOverflow || tagsOpen) && (
@@ -3523,17 +3540,17 @@ export function App() {
                       descriptions, so a custom video shows this generated text
                       until the full state arrives — never an empty gap. */}
                   <p className="text-sm leading-relaxed text-zinc-200">
-                    {current.description?.trim() || current.seoDescription?.trim() || `Filmed and edited by ${current.creator}, this ${current.category.toLowerCase()} video covers ${current.tags.join(", ")}. It has been watched ${fmtViews(current.views)} times and ${current.rating}% of viewers liked it. Watch in HD, save it to Watch later, or explore more from ${current.creator}.`}
+                    {cleanDesc(current.description) || cleanDesc(current.seoDescription) || `Filmed and edited by ${current.creator}, this ${current.category.toLowerCase()} video covers ${current.tags.join(", ")}. It has been watched ${fmtViews(current.views)} times and ${current.rating}% of viewers liked it. Watch in HD, save it to Watch later, or explore more from ${current.creator}.`}
                   </p>
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-white">Categories:</span>
-                    <button type="button" onClick={() => openListing({ kind: "category", name: current.category })} className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white transition active:scale-95">{current.category}</button>
+                    <a  href={routeForListing({ kind: "category", name: current.category })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: current.category }); }} className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white transition active:scale-95">{current.category}</a>
                   </div>
                   {(() => { const ms = [...new Set([current.creator, ...current.models].filter(Boolean))]; return ms.length > 0 ? (
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-white">Models:</span>
                       {ms.map((m) => (
-                        <button key={m} type="button" onClick={() => openListing({ kind: "creator", name: m })} className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white transition active:scale-95">{m}</button>
+                        <a key={m}  href={routeForListing({ kind: "creator", name: m })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: m }); }} className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white transition active:scale-95">{m}</a>
                       ))}
                     </div>
                   ) : null; })()}
@@ -3573,7 +3590,7 @@ export function App() {
                   <div className="flex flex-col gap-5">
                     {suggested.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
                   </div>
-                  <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "feed", name: "Top rated" })} />
+                  <NextButton label={btnLabel("next", "Next")} href="/top-rated" onClick={() => openListing({ kind: "feed", name: "Top rated" })} />
                 </>
               )}
               <div className="mb-3 mt-7 flex items-center justify-between">
@@ -3586,7 +3603,7 @@ export function App() {
               <div className="flex flex-col gap-5">
                 {upNext.map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} badge={i === 0 ? "UP NEXT" : undefined} />)}
               </div>
-              {upNext[0] && <NextButton label="Next video" onClick={() => { const n = upNext[0]; if (n) openVideo(n); }} />}
+              {upNext[0] && <NextButton label="Next video" href={routeForVideo(upNext[0])} onClick={() => { const n = upNext[0]; if (n) openVideo(n); }} />}
             </aside>
             </div>
 
@@ -3596,7 +3613,7 @@ export function App() {
                 <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                   {moreLikeThis.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
                 </div>
-                <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "category", name: current.category })} />
+                <NextButton label={btnLabel("next", "Next")} href={routeForListing({ kind: "category", name: current.category })} onClick={() => openListing({ kind: "category", name: current.category })} />
               </section>
             )}
 
@@ -3604,41 +3621,41 @@ export function App() {
               <section aria-label="Matched by tags and title" className="pt-9">
                 <div className="flex items-baseline justify-between">
                   <h2 className="font-display text-lg font-black text-white sm:text-xl">Matched by tags &amp; title</h2>
-                  <button type="button" onClick={() => openListing({ kind: "tag", name: current.tags[0] ?? current.category })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                  <a  href={routeForListing({ kind: "tag", name: current.tags[0] ?? current.category })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "tag", name: current.tags[0] ?? current.category }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
                 </div>
                 <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                   {tagTitleMatches.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
                 </div>
-                <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "tag", name: current.tags[0] ?? current.category })} />
+                <NextButton label={btnLabel("next", "Next")} href={routeForListing({ kind: "tag", name: current.tags[0] ?? current.category })} onClick={() => openListing({ kind: "tag", name: current.tags[0] ?? current.category })} />
               </section>
             )}
 
             <section aria-label={`Because you watch ${becauseTag}`} className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black text-white sm:text-xl">{`${texts.secBecause} ${titleCase(becauseTag)}`}</h2>
-                <button type="button" onClick={() => openListing({ kind: "tag", name: becauseTag })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                <a  href={routeForListing({ kind: "tag", name: becauseTag })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "tag", name: becauseTag }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {becauseVideoList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
-              <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "tag", name: becauseTag })} />
+              <NextButton label={btnLabel("next", "Next")} href={routeForListing({ kind: "tag", name: becauseTag })} onClick={() => openListing({ kind: "tag", name: becauseTag })} />
             </section>
 
             <section aria-label="Trending now" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black text-white sm:text-xl">{texts.secTrending}</h2>
-                <button type="button" onClick={() => openListing({ kind: "feed", name: "Trending" })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                <a  href={routeForListing({ kind: "feed", name: "Trending" })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "feed", name: "Trending" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {trending.slice(0, 6).map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} rank={i + 1} />)}
               </div>
-              <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "feed", name: "Trending" })} />
+              <NextButton label={btnLabel("next", "Next")} href="/most-popular" onClick={() => openListing({ kind: "feed", name: "Trending" })} />
             </section>
 
             <nav aria-label="Breadcrumb" className="mt-9 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-4 text-sm text-[var(--dim)]">
-              <button type="button" onClick={() => goTab("home")} className="py-1 hover:text-white">Home</button>
+              <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-1 hover:text-white">Home</a>
               <span aria-hidden="true">/</span>
-              <button type="button" onClick={() => openListing({ kind: "category", name: current.category })} className="py-1 hover:text-white">{current.category}</button>
+              <a  href={routeForListing({ kind: "category", name: current.category })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: current.category }); }} className="py-1 hover:text-white">{current.category}</a>
               <span aria-hidden="true">/</span>
               <span className="line-clamp-1 max-w-[55%] text-zinc-300">{current.title}</span>
             </nav>
@@ -3682,7 +3699,7 @@ export function App() {
               <section className="pt-10 text-center" aria-label="Tag not found">
                 <h1 className="font-display text-2xl font-black text-white">Page not found</h1>
                 <p className="mt-2 text-[var(--dim)]">This page does not exist or was removed.</p>
-                <button type="button" onClick={() => goTab("home")} className="mt-5 rounded-full bg-[var(--accent)] px-8 py-3 font-bold text-white">Home</button>
+                <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="mt-5 rounded-full bg-[var(--accent)] px-8 py-3 font-bold text-white">Home</a>
               </section>
             );
           }
@@ -3690,7 +3707,7 @@ export function App() {
             <section className="pt-5" aria-label={heading}>
               <FeedTabs active={(t) => listing.kind === "feed" && listing.name === t} onSelect={(t) => { if (t === "For you") { goTab("home"); } else { setFeed(t); openListing({ kind: "feed", name: t }); } }} chromeHidden={chromeHidden} />
               <nav aria-label="Breadcrumb" className="mt-4 flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--dim)]">
-                <button type="button" onClick={() => goTab("home")} className="py-0.5 hover:text-white">Home</button>
+                <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-0.5 hover:text-white">Home</a>
                 <span aria-hidden="true">/</span>
                 <button type="button" onClick={() => listingBack(listing)} className="py-0.5 hover:text-white">{listingSegment(listing)}</button>
                 <span aria-hidden="true">/</span>
@@ -3722,7 +3739,7 @@ export function App() {
                   <nav className="mt-4" aria-label="Related searches">
                     <span className="text-sm font-semibold text-[var(--dim)]">Related searches: </span>
                     {related.map((r) => (
-                      <button key={r} type="button" onClick={() => openListing({ kind: "search", name: r })} className="mr-3 py-1 text-sm capitalize text-zinc-300 hover:text-white">{r}</button>
+                      <a key={r}  href={routeForListing({ kind: "search", name: r })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "search", name: r }); }} className="mr-3 py-1 text-sm capitalize text-zinc-300 hover:text-white">{r}</a>
                     ))}
                   </nav>
                 </>
@@ -3786,15 +3803,15 @@ export function App() {
                 </div>
               )}
 
-              <NextButton disabled={safePage >= totalPages} onClick={() => goPage(safePage + 1)} />
+              <NextButton disabled={safePage >= totalPages} href={pageHref(safePage + 1)} onClick={() => goPage(safePage + 1)} />
               <Pagination page={safePage} total={totalPages} nextLabel={btnLabel("next", "Next")} hideNext onChange={(p) => goPage(p)} />
 
               {listing.kind !== "search" && (
                 <nav className="mt-9" aria-label="Related searches">
-                  <h2 className="text-sm font-bold uppercase tracking-wide text-[var(--dim)]">Related searches</h2>
+                  <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--dim)]">Related searches</h3>
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
                     {related.map((r) => (
-                      <button key={r} type="button" onClick={() => openListing({ kind: "search", name: r })} className="py-1 text-sm capitalize text-zinc-300 hover:text-white">{r}</button>
+                      <a key={r}  href={routeForListing({ kind: "search", name: r })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "search", name: r }); }} className="py-1 text-sm capitalize text-zinc-300 hover:text-white">{r}</a>
                     ))}
                   </div>
                 </nav>
@@ -3812,7 +3829,7 @@ export function App() {
               {chipNames.map((name) => (
                 <button key={name} type="button" aria-pressed={chip === name} onClick={() => { setChip(name); setLatestCount(5); scrollTopInstant(); }} className={`flex min-h-11 shrink-0 items-center rounded-full px-4 text-[13px] font-semibold transition active:scale-95 ${chip === name ? "bg-white text-black" : "text-zinc-300 hover:text-white"}`}>{name}</button>
               ))}
-              <button type="button" onClick={() => goTab("categories")} className="flex min-h-11 shrink-0 items-center text-[13px] font-bold text-[var(--accent)]">All {CATEGORIES.length}</button>
+              <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="flex min-h-11 shrink-0 items-center text-[13px] font-bold text-[var(--accent)]">All {CATEGORIES.length}</a>
             </div>
 
             <AdSlot ad={ads.homeTop} label="Home top ad" />
@@ -3821,12 +3838,12 @@ export function App() {
             <section aria-label="Trending now" className="pt-5">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTrending}</h2>
-                <button type="button" onClick={() => { setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                <a href="/most-popular" onClick={(e) => { e.preventDefault(); setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mx-auto mt-3 grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {trending.map((v, i) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} rank={i + 1} priority={i === 0} />)}
               </div>
-            <NextButton label={btnLabel("next", "Next")} onClick={() => { setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} />
+            <NextButton label={btnLabel("next", "Next")} href="/most-popular" onClick={() => { setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} />
             </section>
             )}
 
@@ -3834,7 +3851,7 @@ export function App() {
             <section aria-label="Latest videos" className="pt-7">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{chip === "All" ? texts.secLatest : `${chip} videos`}</h2>
-                <button type="button" onClick={() => openListing({ kind: "feed", name: "New" })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                <a  href={routeForListing({ kind: "feed", name: "New" })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "feed", name: "New" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {latestHome.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} badge={v.days <= 6 ? "NEW" : undefined} />)}
@@ -3844,7 +3861,7 @@ export function App() {
                   <button type="button" onClick={() => setLatestCount((c) => c + 12)} className="rounded-full bg-white px-10 py-3.5 font-bold text-black">{btnLabel("showMore", "Show more")}</button>
                 </div>
               )}
-            <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "feed", name: "New" })} />
+            <NextButton label={btnLabel("next", "Next")} href="/latest-updates" onClick={() => openListing({ kind: "feed", name: "New" })} />
             </section>
             )}
 
@@ -3852,12 +3869,12 @@ export function App() {
             <section aria-label="Recommended for you" className="pt-7">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">Recommended for you</h2>
-                <button type="button" onClick={() => { setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                <a href="/recommended" onClick={(e) => { e.preventDefault(); setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {recommendedList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
-            <NextButton label={btnLabel("next", "Next")} onClick={() => { setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} />
+            <NextButton label={btnLabel("next", "Next")} href="/recommended" onClick={() => { setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} />
             </section>
             )}
 
@@ -3869,12 +3886,12 @@ export function App() {
             <section aria-label="Popular models" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secModels}</h2>
-                <button type="button" onClick={() => goTab("creators")} className="py-1 text-[13px] text-[var(--dim)]">All models</button>
+                <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="py-1 text-[13px] text-[var(--dim)]">All models</a>
               </div>
               <div className="no-scrollbar -mx-4 mt-4 flex gap-5 overflow-x-auto px-4 pb-1 [scroll-snap-type:x_mandatory] sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-6">
                 {CREATORS.filter((c) => c.videos > 0).slice(0, 12).map((c) => (
                   <div key={c.name} className="flex w-[160px] shrink-0 snap-start flex-col items-center text-center sm:w-auto">
-                    <button type="button" aria-label={`Videos by ${c.name}`} onClick={() => openListing({ kind: "creator", name: c.name })} className="transition active:scale-95"><Avatar name={c.name} g={c.g} size={160} photo={c.photo} /></button>
+                    <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar name={c.name} g={c.g} size={160} photo={c.photo} /></a>
                     <span className="mt-2 line-clamp-1 max-w-full text-sm font-bold text-white">{c.name}</span>
                     <span className="text-xs text-[var(--dim)]">{c.videos} videos</span>
                   </div>
@@ -3890,14 +3907,14 @@ export function App() {
             <section aria-label="Channels" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secChannels}</h2>
-                <button type="button" onClick={() => goTab("channels")} className="py-1 text-[13px] text-[var(--dim)]">All channels</button>
+                <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="py-1 text-[13px] text-[var(--dim)]">All channels</a>
               </div>
               <div className="mt-2">
                 {CHANNELS.filter((ch) => Number(ch.videos) > 0).map((ch) => (
-                  <button key={ch.name} type="button" onClick={() => openListing({ kind: "channel", name: ch.name })} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-3 text-left transition active:bg-[var(--surface)]" aria-label={`Channel ${ch.name}`}>
+                  <a key={ch.name}  href={routeForListing({ kind: "channel", name: ch.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "channel", name: ch.name }); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-3 text-left transition active:bg-[var(--surface)]" aria-label={`Channel ${ch.name}`}>
                     <span className="text-sm font-semibold text-white">{ch.name}</span>
                     <span className="text-xs text-[var(--dim)]">{ch.videos} videos</span>
-                  </button>
+                  </a>
                 ))}
               </div>
             </section>
@@ -3907,12 +3924,12 @@ export function App() {
             <section aria-label={`Because you watch ${becauseCat}`} className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secBecause} {becauseCat}</h2>
-                <button type="button" onClick={() => openListing({ kind: "category", name: becauseCat })} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                <a  href={routeForListing({ kind: "category", name: becauseCat })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: becauseCat }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {becauseList.map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
-            <NextButton label={btnLabel("next", "Next")} onClick={() => openListing({ kind: "category", name: becauseCat })} />
+            <NextButton label={btnLabel("next", "Next")} href={routeForListing({ kind: "category", name: becauseCat })} onClick={() => openListing({ kind: "category", name: becauseCat })} />
             </section>
             )}
 
@@ -3920,12 +3937,12 @@ export function App() {
             <section aria-label="Top rated" className="pt-9">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTopRated}</h2>
-                <button type="button" onClick={() => { setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</button>
+                <a href="/top-rated" onClick={(e) => { e.preventDefault(); setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
                 {topRated.slice(0, 8).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
-            <NextButton label={btnLabel("next", "Next")} onClick={() => { setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} />
+            <NextButton label={btnLabel("next", "Next")} href="/top-rated" onClick={() => { setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} />
             </section>
             )}
 
@@ -3938,7 +3955,7 @@ export function App() {
         {!notFound && !historyView && !current && !listing && tab === "channels" && (
           <section className="pt-5" aria-label="Channels">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--dim)]">
-              <button type="button" onClick={() => goTab("home")} className="py-0.5 hover:text-white">Home</button>
+              <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-0.5 hover:text-white">Home</a>
               <span aria-hidden="true">/</span>
               <span className="font-semibold text-zinc-200">Channels</span>
             </nav>
@@ -3953,13 +3970,13 @@ export function App() {
             </div>
             <div className="mt-5 grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3">
               {channelSlice.map((ch) => (
-                <button key={ch.name} type="button" onClick={() => openListing({ kind: "channel", name: ch.name })} className="relative block overflow-hidden rounded-xl text-left transition active:scale-[0.98]" style={{ aspectRatio: "16/9", background: `linear-gradient(135deg, ${ch.g[0]}, ${ch.g[1]})` }} aria-label={`Channel ${ch.name}`}>
+                <a key={ch.name}  href={routeForListing({ kind: "channel", name: ch.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "channel", name: ch.name }); }} className="relative block overflow-hidden rounded-xl text-left transition active:scale-[0.98]" style={{ aspectRatio: "16/9", background: `linear-gradient(135deg, ${ch.g[0]}, ${ch.g[1]})` }} aria-label={`Channel ${ch.name}`}>
                   <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" aria-hidden="true" />
                   <span className="absolute inset-x-3 bottom-2.5">
                     <span className="font-display block line-clamp-1 text-sm font-extrabold text-white">{ch.name}</span>
                     <span className="block text-xs text-zinc-300">{ch.videos} video{Number(ch.videos) === 1 ? "" : "s"}</span>
                   </span>
-                </button>
+                </a>
               ))}
             </div>
             <Pagination page={safeChannelPage} total={totalChannelPages} nextLabel={btnLabel("next", "Next")} onChange={(p) => { setChannelPage(p); scrollTopInstant(); }} />
@@ -3970,7 +3987,7 @@ export function App() {
         {!notFound && !historyView && !current && !listing && tab === "categories" && (
           <section className="pt-5" aria-label="Categories">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--dim)]">
-              <button type="button" onClick={() => goTab("home")} className="py-0.5 hover:text-white">Home</button>
+              <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-0.5 hover:text-white">Home</a>
               <span aria-hidden="true">/</span>
               <span className="font-semibold text-zinc-200">Categories</span>
             </nav>
@@ -3980,10 +3997,10 @@ export function App() {
               {CATEGORIES.map((c) => {
                 const top = topByCategory.get(c.name);
                 return (
-                  <button key={c.name} type="button" onClick={() => openListing({ kind: "category", name: c.name })} className="group block w-full text-left transition active:scale-[0.99]" aria-label={`${c.name}, ${c.count} videos`}>
+                  <a key={c.name}  href={routeForListing({ kind: "category", name: c.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: c.name }); }} className="group block w-full text-left transition active:scale-[0.99]" aria-label={`${c.name}, ${c.count} videos`}>
                     {top ? (
                       <span className="relative block">
-                        <Thumb v={top} />
+                        <Thumb v={top} alt={c.name} />
                         <span className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black/85 to-transparent px-4 pb-9 pt-10 text-white">
                           <span className="font-display block text-lg font-black">{c.name}</span>
                           <span className="text-sm text-zinc-300">{c.count} videos</span>
@@ -3995,14 +4012,14 @@ export function App() {
                         <span className="text-xs text-[var(--dim)]">{c.count}</span>
                       </span>
                     )}
-                  </button>
+                  </a>
                 );
               })}
             </div>
             <button type="button" onClick={() => flash(`All ${CATEGORIES.length} categories are shown above`)} className="mt-6 w-full rounded-full border border-[var(--border)] py-3.5 font-bold text-white">All {CATEGORIES.length} categories</button>
-            <button type="button" onClick={() => goTab("creators")} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{CREATORS.length}</span></button>
-            <button type="button" onClick={() => goTab("channels")} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></button>
-            <button type="button" onClick={() => goTab("tags")} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></button>
+            <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{CREATORS.length}</span></a>
+            <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></a>
+            <a  href={routeForTab("tags")}  onClick={(e) => { e.preventDefault(); goTab("tags"); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></a>
 
           </section>
         )}
@@ -4011,7 +4028,7 @@ export function App() {
         {!notFound && !historyView && !current && !listing && tab === "tags" && (
           <section className="pt-5" aria-label="Tags">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--dim)]">
-              <button type="button" onClick={() => goTab("home")} className="py-0.5 hover:text-white">Home</button>
+              <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-0.5 hover:text-white">Home</a>
               <span aria-hidden="true">/</span>
               <span className="font-semibold text-zinc-200">Tags</span>
             </nav>
@@ -4030,10 +4047,10 @@ export function App() {
                   <button type="button" onClick={() => { setLetter("Popular"); scrollTopInstant(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95">Browse popular tags</button>
                 </div>
               ) : shownTags.map((t) => (
-                <button key={t.name} type="button" onClick={() => openListing({ kind: "tag", name: t.name })} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-3.5 text-left transition active:bg-[var(--surface)]">
+                <a key={t.name}  href={routeForListing({ kind: "tag", name: t.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "tag", name: t.name }); }} className="flex w-full items-baseline justify-between border-b border-[var(--border)] py-3.5 text-left transition active:bg-[var(--surface)]">
                   <span className="text-sm lowercase text-white">{t.name}</span>
                   <span className="text-[var(--dim)]">{t.count.toLocaleString()}</span>
-                </button>
+                </a>
               ))}
             </div>
           </section>
@@ -4043,7 +4060,7 @@ export function App() {
         {!notFound && !historyView && !current && !listing && tab === "creators" && (
           <section className="pt-5" aria-label="Models">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--dim)]">
-              <button type="button" onClick={() => goTab("home")} className="py-0.5 hover:text-white">Home</button>
+              <a  href={routeForTab("home")}  onClick={(e) => { e.preventDefault(); goTab("home"); }} className="py-0.5 hover:text-white">Home</a>
               <span aria-hidden="true">/</span>
               <span className="font-semibold text-zinc-200">Models</span>
             </nav>
@@ -4052,7 +4069,7 @@ export function App() {
             <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4">
               {modelSlice.map((c) => (
                 <div key={c.name} className="flex flex-col items-center text-center">
-                  <button type="button" aria-label={`Videos by ${c.name}`} onClick={() => openListing({ kind: "creator", name: c.name })} className="transition active:scale-95"><Avatar name={c.name} g={c.g} size={200} photo={c.photo} /></button>
+                  <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar name={c.name} g={c.g} size={200} photo={c.photo} /></a>
                   <span className="mt-2.5 text-sm font-bold text-white">{c.name}</span>
                   <span className="text-xs text-[var(--dim)]">{c.videos} videos</span>
                 </div>
@@ -4088,7 +4105,7 @@ export function App() {
               {follows.length === 0 ? <p className="mt-2 text-[var(--dim)]">No followed models.</p> : (
                 <div className="mt-3 flex flex-wrap gap-4">
                   {follows.map((name) => { const c = CREATORS.find((x) => x.name === name); return c ? (
-                    <button key={name} type="button" onClick={() => openListing({ kind: "creator", name })} className="flex flex-col items-center gap-1.5 transition active:scale-95"><Avatar name={c.name} g={c.g} size={64} photo={c.photo} /><span className="max-w-[90px] text-center text-sm font-semibold text-white">{name}</span></button>
+                    <a key={name}  href={routeForListing({ kind: "creator", name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name }); }} className="flex flex-col items-center gap-1.5 transition active:scale-95"><Avatar name={c.name} g={c.g} size={64} photo={c.photo} /><span className="max-w-[90px] text-center text-sm font-semibold text-white">{name}</span></a>
                   ) : null; })}
                 </div>
               )}
@@ -4108,16 +4125,16 @@ export function App() {
         {((adminQ.data || adminQ.isError) && (adminFullQ.fetchStatus === "idle" || adminFullQ.data || adminFullQ.isError)) && (
         <footer className="mt-12 border-t border-[var(--border)] pt-5 text-[13px] text-[var(--dim)]">
           <nav className="flex flex-wrap gap-x-6 gap-y-2" aria-label="Footer">
-            <button type="button" onClick={() => goTab("categories")} className="py-1">Categories</button>
-            <button type="button" onClick={() => goTab("creators")} className="py-1">Models</button>
-            <button type="button" onClick={() => goTab("channels")} className="py-1">Channels</button>
-            <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">Content removal</button>
-            <button type="button" onClick={() => openLegal("2257")} className="py-1">2257</button>
-            <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">DMCA</button>
-            <button type="button" onClick={() => openLegal("terms")} className="py-1">Terms</button>
-            <button type="button" onClick={() => openLegal("privacy")} className="py-1">Privacy</button>
-            <button type="button" onClick={() => openLegal("about")} className="py-1">About</button>
-            <button type="button" onClick={() => openLegal("contact")} className="py-1">Contact</button>
+            <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="py-1">Categories</a>
+            <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="py-1">Models</a>
+            <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="py-1">Channels</a>
+            <a href="/dmca" onClick={(e) => { e.preventDefault(); setReportUrl(""); openLegal("dmca"); }} className="py-1">Content removal</a>
+            <a  href="/2257"  onClick={(e) => { e.preventDefault(); openLegal("2257"); }} className="py-1">2257</a>
+            <a href="/dmca" onClick={(e) => { e.preventDefault(); setReportUrl(""); openLegal("dmca"); }} className="py-1">DMCA</a>
+            <a  href="/terms"  onClick={(e) => { e.preventDefault(); openLegal("terms"); }} className="py-1">Terms</a>
+            <a  href="/privacy"  onClick={(e) => { e.preventDefault(); openLegal("privacy"); }} className="py-1">Privacy</a>
+            <a  href="/about"  onClick={(e) => { e.preventDefault(); openLegal("about"); }} className="py-1">About</a>
+            <a  href="/contact"  onClick={(e) => { e.preventDefault(); openLegal("contact"); }} className="py-1">Contact</a>
           </nav>
           {texts.footerText ? <p className="mt-4 leading-relaxed">{texts.footerText}</p> : null}
           <p className="mt-4 leading-relaxed">© {new Date().getFullYear()} {texts.siteName || "DESI PORN"}. All rights reserved. All models are 18 years of age or older. This site is intended for adults only — you must be 18 or older (or the age of majority in your country) to use it.</p>
@@ -4136,39 +4153,39 @@ export function App() {
             </div>
             <p className="mt-4 text-sm font-bold tracking-[0.14em] text-[var(--dim)]">VIDEOS</p>
             <div className="mt-1 divide-y divide-[var(--border)] border-b border-[var(--border)]">
-              <button type="button" onClick={() => { setFeed("New"); openListing({ kind: "feed", name: "New" }); }} className="flex w-full items-center justify-between py-3.5 text-left text-sm text-white">Latest <span className="text-[var(--dim)]">›</span></button>
-              <button type="button" onClick={() => { setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="flex w-full items-center justify-between py-3.5 text-left text-sm text-white">Top Rated <span className="text-[var(--dim)]">›</span></button>
-              <button type="button" onClick={() => { setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} className="flex w-full items-center justify-between py-3.5 text-left text-sm text-white">Most Viewed <span className="text-[var(--dim)]">›</span></button>
+              <a href="/latest-updates" onClick={(e) => { e.preventDefault(); setFeed("New"); openListing({ kind: "feed", name: "New" }); }} className="flex w-full items-center justify-between py-3.5 text-left text-sm text-white">Latest <span className="text-[var(--dim)]">›</span></a>
+              <a href="/top-rated" onClick={(e) => { e.preventDefault(); setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="flex w-full items-center justify-between py-3.5 text-left text-sm text-white">Top Rated <span className="text-[var(--dim)]">›</span></a>
+              <a href="/most-popular" onClick={(e) => { e.preventDefault(); setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} className="flex w-full items-center justify-between py-3.5 text-left text-sm text-white">Most Viewed <span className="text-[var(--dim)]">›</span></a>
             </div>
             <div className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              <button type="button" onClick={openHistory} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="history" tone="accent" /> History</button>
-              <button type="button" onClick={() => goTab("profile")} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="like" tone="accent" /> Liked</button>
-              <button type="button" onClick={() => goTab("profile")} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="bell" tone="accent" /> Following</button>
-              <button type="button" onClick={() => goTab("profile")} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="bookmark" tone="accent" /> Watch later</button>
+              <a href="/history" onClick={(e) => { e.preventDefault(); openHistory(); }} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="history" tone="accent" /> History</a>
+              <a  href={routeForTab("profile")}  onClick={(e) => { e.preventDefault(); goTab("profile"); }} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="like" tone="accent" /> Liked</a>
+              <a  href={routeForTab("profile")}  onClick={(e) => { e.preventDefault(); goTab("profile"); }} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="bell" tone="accent" /> Following</a>
+              <a  href={routeForTab("profile")}  onClick={(e) => { e.preventDefault(); goTab("profile"); }} className="flex w-full items-center gap-3.5 py-3.5 text-left text-sm text-white"><Icon n="bookmark" tone="accent" /> Watch later</a>
             </div>
             <p className="mt-6 text-sm font-bold tracking-[0.14em] text-[var(--dim)]">CATEGORIES</p>
             <div className="mt-1 grid grid-cols-2 gap-x-6">
               {drawerCats.map((c) => (
-                <button key={c.name} type="button" onClick={() => openListing({ kind: "category", name: c.name })} className="flex items-baseline justify-between border-b border-[var(--border)] py-3 text-left">
+                <a key={c.name}  href={routeForListing({ kind: "category", name: c.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: c.name }); }} className="flex items-baseline justify-between border-b border-[var(--border)] py-3 text-left">
                   <span className="text-sm text-white">{c.name}</span><span className="text-xs text-[var(--dim)]">{c.count}</span>
-                </button>
+                </a>
               ))}
             </div>
-            <button type="button" onClick={() => goTab("categories")} className="mt-6 w-full rounded-full border border-[var(--border)] py-3 font-bold text-white">All {CATEGORIES.length} categories</button>
+            <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="mt-6 w-full rounded-full border border-[var(--border)] py-3 font-bold text-white">All {CATEGORIES.length} categories</a>
             <div className="mt-2 divide-y divide-[var(--border)] border-b border-[var(--border)]">
-              <button type="button" onClick={() => goTab("creators")} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{CREATORS.length}</span></button>
-              <button type="button" onClick={() => goTab("channels")} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></button>
-              <button type="button" onClick={() => goTab("tags")} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></button>
+              <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Models</span><span className="text-[var(--dim)]">{CREATORS.length}</span></a>
+              <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">Channels</span><span className="text-[var(--dim)]">{CHANNELS.length}</span></a>
+              <a  href={routeForTab("tags")}  onClick={(e) => { e.preventDefault(); goTab("tags"); }} className="flex w-full items-baseline justify-between py-4 text-left"><span className="text-sm text-white">All tags</span><span className="text-[var(--dim)]">{TAGS.length}</span></a>
             </div>
 
             <nav className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-[var(--dim)]" aria-label="Legal">
-              <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">Content removal</button>
-              <button type="button" onClick={() => openLegal("2257")} className="py-1">2257</button>
-              <button type="button" onClick={() => { setReportUrl(""); openLegal("dmca"); }} className="py-1">DMCA</button>
-              <button type="button" onClick={() => openLegal("terms")} className="py-1">Terms</button>
-              <button type="button" onClick={() => openLegal("privacy")} className="py-1">Privacy</button>
-              <button type="button" onClick={() => openLegal("about")} className="py-1">About</button>
-              <button type="button" onClick={() => openLegal("contact")} className="py-1">Contact</button>
+              <a href="/dmca" onClick={(e) => { e.preventDefault(); setReportUrl(""); openLegal("dmca"); }} className="py-1">Content removal</a>
+              <a  href="/2257"  onClick={(e) => { e.preventDefault(); openLegal("2257"); }} className="py-1">2257</a>
+              <a href="/dmca" onClick={(e) => { e.preventDefault(); setReportUrl(""); openLegal("dmca"); }} className="py-1">DMCA</a>
+              <a  href="/terms"  onClick={(e) => { e.preventDefault(); openLegal("terms"); }} className="py-1">Terms</a>
+              <a  href="/privacy"  onClick={(e) => { e.preventDefault(); openLegal("privacy"); }} className="py-1">Privacy</a>
+              <a  href="/about"  onClick={(e) => { e.preventDefault(); openLegal("about"); }} className="py-1">About</a>
+              <a  href="/contact"  onClick={(e) => { e.preventDefault(); openLegal("contact"); }} className="py-1">Contact</a>
             </nav>
           </div>
         </div>
@@ -4241,7 +4258,7 @@ export function App() {
       {!cookieChoice && (
         <div className="fixed inset-x-0 bottom-24 z-[60] mx-auto w-full max-w-6xl px-4 md:bottom-0">
           <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl sm:flex-row sm:items-center" role="region" aria-label="Cookie notice">
-            <p className="flex-1 text-sm leading-relaxed text-zinc-200">{texts.cookieText} <button type="button" onClick={() => openLegal("privacy")} className="font-semibold text-[var(--accent)]">Privacy</button></p>
+            <p className="flex-1 text-sm leading-relaxed text-zinc-200">{texts.cookieText} <a  href="/privacy"  onClick={(e) => { e.preventDefault(); openLegal("privacy"); }} className="font-semibold text-[var(--accent)]">Privacy</a></p>
             <div className="flex gap-2.5">
               <button type="button" onClick={() => chooseCookie("ok")} className="rounded-full bg-[var(--accent)] px-7 py-2.5 font-bold text-white">OK</button>
               <button type="button" onClick={() => chooseCookie("reject")} className="rounded-full border border-[var(--border)] px-6 py-2.5 font-bold text-white">Reject</button>
@@ -4275,14 +4292,14 @@ export function App() {
           {bottomTabs.map((t) => {
             const active = navActive === t.key && !drawer;
             return (
-              <button key={t.key} type="button" aria-label={t.label} aria-current={active ? "page" : undefined} onClick={() => goTab(t.key)} className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold transition active:scale-90 ${active ? "text-[var(--accent)]" : "text-zinc-400"}`}>
+              <a key={t.key} href={routeForTab(t.key)} aria-label={t.label} aria-current={active ? "page" : undefined} onClick={(e) => { e.preventDefault(); goTab(t.key); }} className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold transition active:scale-90 ${active ? "text-[var(--accent)]" : "text-zinc-400"}`}>
                 {active && <span className="absolute inset-x-6 top-0 h-[3px] rounded-b bg-[var(--accent)]" />}
                 <span className="relative">
                   <Icon n={t.icon} size={23} tone="accent" />
                   {t.key === "profile" && (likes.length + saves.length) > 0 && <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-black text-white">{likes.length + saves.length}</span>}
                 </span>
                 {t.label}
-              </button>
+              </a>
             );
           })}
         </div>

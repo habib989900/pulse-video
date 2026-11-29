@@ -5,7 +5,7 @@
 // admin state from the Blob store — so the served sitemap lists
 // exactly what the public site shows: built-in videos plus admin
 // imports, minus deletes, with taxonomy renames applied. The in-app
-// #/sitemap.xml view and the admin Download/Copy buttons call the
+// /files/sitemap.xml view and the admin Download/Copy buttons call the
 // same builders, so all three can never drift apart.
 //
 // If the admin payload cannot be read (transient store error), the
@@ -18,6 +18,7 @@ import {
   buildEffective,
   buildRobotsTxt,
   buildSitemapXml,
+  cleanDesc,
   isVideoFileUrl,
   isoDateFromDays,
   isoDuration,
@@ -93,7 +94,7 @@ export interface VideoPageMeta {
 
 export function buildVideoPageMeta(base: string, v: Video, brand: string): VideoPageMeta {
   const title = `${v.seoTitle || v.title} | ${brand}`;
-  const rawDesc = v.seoDescription || v.description || `Watch ${v.title} — streaming in HD on ${brand}.`;
+  const rawDesc = cleanDesc(v.seoDescription) || cleanDesc(v.description) || `Watch ${v.title} — streaming in HD on ${brand}.`;
   const description = rawDesc.replace(/\s+/g, " ").trim().slice(0, 160);
   const ogImage = v.thumbnailUrl && !isVideoFileUrl(v.thumbnailUrl) ? v.thumbnailUrl : `${base}og-image.png`;
   const canonical = publicUrl(base, `/video/${v.id}`);

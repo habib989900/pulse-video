@@ -8,6 +8,15 @@
 // videos + admin-added videos, minus deletes, with taxonomy renames
 // applied.
 
+/* A stored description of exactly "Default site description." is a
+   placeholder from an old import, not real text — treat it as empty
+   everywhere (video page, meta, sitemap) so it never leaks out. */
+export const PLACEHOLDER_DESC = "Default site description.";
+export function cleanDesc(s: string | null | undefined): string {
+  const t = (s ?? "").trim();
+  return t === PLACEHOLDER_DESC ? "" : t;
+}
+
 /* Types & catalog data (shared by the client and the server).
    The built-in catalog, the admin-state merge (buildEffective) and the
    SEO builders live here so the server-side /sitemap.xml uses exactly
@@ -862,7 +871,7 @@ export function videoSitemapBlock(v: Video): string | null {
   const thumb = v.thumbnailUrl;
   if (!thumb || isVideoFileUrl(thumb) || !/^https?:\/\//i.test(thumb)) return null;
   const title = v.title.replace(/\s+/g, " ").trim().slice(0, 100);
-  const desc = (v.description?.replace(/\s+/g, " ").trim() || `Watch ${v.title} — streaming in HD on DESI PORN.`).slice(0, 2048);
+  const desc = (cleanDesc(v.description).replace(/\s+/g, " ") || `Watch ${v.title} — streaming in HD on DESI PORN.`).slice(0, 2048);
   const lines = [
     `    <video:thumbnail_loc>${xmlEsc(thumb)}</video:thumbnail_loc>`,
     `    <video:title>${xmlEsc(title)}</video:title>`,
@@ -883,13 +892,16 @@ export function buildRobotsTxt(base: string): string {
   /* No "#" anywhere in this file, not even in comments: "#" starts a
      comment in robots.txt, so the previous "Disallow: /#/…" lines were
      each read as "Disallow: /" and blocked the whole site. Private
-     views (admin, history, profile, search) are hash routes — they
-     are never sent to a server, so robots.txt cannot disallow them;
-     the app keeps them out of the index with noindex meta instead. */
+     views are clean paths now, so they can be disallowed here (the
+     app also keeps them out of the index with noindex meta). */
   return [
     "User-agent: *",
     "Allow: /",
     "Disallow: /api/",
+    "Disallow: /panel",
+    "Disallow: /history",
+    "Disallow: /search",
+    "Disallow: /profile",
     "",
     `Sitemap: ${publicUrl(base, "/sitemap.xml")}`,
     "",

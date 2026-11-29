@@ -112,7 +112,11 @@
     },
     {
       "destination": "/index.html",
-      "source": "/(.*)"
+      "source": "/"
+    },
+    {
+      "destination": "/api/page?path=:path*",
+      "source": "/:path*"
     }
   ],
   "regions": [

@@ -272,12 +272,13 @@ type TaxTab = "categories" | "models" | "channels" | "tags";
    All edits live in one AdminState working copy: text,
    button and SEO sections persist with their Save buttons; video,
    taxonomy and CSV changes save immediately through onSave. */
-export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flash, theme, onToggleTheme, saveDisabled, saveError, onDismissSaveError, staleBanner, onReloadPanel, onKeepEdits, onDirtyChange, otherTabOpen, adminToken }: {
+export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, onOpenFile, flash, theme, onToggleTheme, saveDisabled, saveError, onDismissSaveError, staleBanner, onReloadPanel, onKeepEdits, onDirtyChange, otherTabOpen, adminToken }: {
   initial: AdminState;
   onSave: (st: AdminState) => void;
   onReset: () => void;
   onExit: () => void;
   onOpenVideo: (v: Video) => void;
+  onOpenFile: (kind: "sitemap" | "robots") => void;
   flash: (msg: string) => void;
   theme: "dark" | "light";
   onToggleTheme: () => void;
@@ -588,7 +589,7 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
         </div>
         <div className="flex items-center gap-2">
           <button type="button" aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} aria-pressed={theme === "light"} onClick={onToggleTheme} className="p-2 text-white transition active:scale-90"><Icon n={theme === "dark" ? "sun" : "moon"} size={21} tone="accent" /></button>
-          <button type="button" onClick={onExit} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">View site</button>
+          <a href="/" onClick={(e) => { e.preventDefault(); onExit(); }} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">View site</a>
         </div>
       </div>
       <p className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-[13px] leading-relaxed text-amber-200">
@@ -753,8 +754,8 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
                       <button type="button" onClick={() => dl("sitemap.xml", sitemap, "application/xml")} className="rounded-full bg-[var(--accent)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">Download sitemap.xml</button>
                       <button type="button" onClick={() => dl("robots.txt", robots, "text/plain")} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">Download robots.txt</button>
                       <button type="button" onClick={() => { void navigator.clipboard?.writeText(sitemap).then(() => flash("Sitemap XML copied"), () => flash("Copy failed")); }} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">Copy sitemap</button>
-                      <button type="button" onClick={() => { window.location.hash = "#/sitemap.xml"; }} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">Open sitemap page</button>
-                      <button type="button" onClick={() => { window.location.hash = "#/robots.txt"; }} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">Open robots.txt page</button>
+                      <button type="button" onClick={() => onOpenFile("sitemap")} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">Open sitemap page</button>
+                      <button type="button" onClick={() => onOpenFile("robots")} className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold text-white transition active:scale-95">Open robots.txt page</button>
                     </div>
                   </div>
                 );
@@ -861,7 +862,7 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, flas
                       <p className={`mt-0.5 text-xs font-semibold ${v.embedUrl ? "text-emerald-400" : "text-amber-400"}`}>{v.embedUrl ? "Embed source set" : "No video source"}</p>
                     </div>
                     <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row">
-                      <button type="button" onClick={() => onOpenVideo(v)} className="rounded-full bg-[var(--surface2)] px-3.5 py-2 text-[13px] font-bold text-white transition active:scale-95">View</button>
+                      <a href={`/video/${v.id}`} onClick={(e) => { e.preventDefault(); onOpenVideo(v); }} className="rounded-full bg-[var(--surface2)] px-3.5 py-2 text-[13px] font-bold text-white transition active:scale-95">View</a>
                       <button type="button" onClick={() => openEdit(v)} className="rounded-full bg-[var(--surface2)] px-3.5 py-2 text-[13px] font-bold text-white transition active:scale-95">Edit</button>
                       {confirmDeleteId === v.id ? (
                         <>
