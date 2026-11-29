@@ -51,6 +51,10 @@
       "source": "/sitemap.xml"
     },
     {
+      "destination": "/api/sitemap?chunk=:chunk",
+      "source": "/sitemap-:chunk.xml"
+    },
+    {
       "destination": "/api/robots",
       "source": "/robots.txt"
     },

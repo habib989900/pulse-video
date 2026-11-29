@@ -18,7 +18,6 @@ import {
   deleteReport,
   getAdminPayload,
   getEffective,
-  invalidateSitemapCache,
   listComments,
   listInteractions,
   listReports,
@@ -387,15 +386,10 @@ export const ACTIONS: Record<string, ActionDef> = {
       requireAdmin(args.token);
       assertValidAdminPayload(args.payload);
       await saveAdminPayload(args.payload);
-      /* Speed round, item 3: the saved catalog changed, so the
-         cached sitemap is stale — wipe it; the next /sitemap.xml
-         request rebuilds it from the new payload. Best-effort: a
-         cache failure must never fail a save that already landed. */
-      try {
-        await invalidateSitemapCache();
-      } catch (err) {
-        console.error("[actions] sitemap cache invalidate failed:", err instanceof Error ? err.message : err);
-      }
+      /* The sitemap chunks are versioned by catalog version (see
+         api/sitemap.ts), so a save needs no explicit invalidation:
+         the next chunk request builds under the new version's
+         filename. */
       return { ok: true as const };
     },
   },
@@ -405,11 +399,6 @@ export const ACTIONS: Record<string, ActionDef> = {
     handler: async (args: { token: string }) => {
       requireAdmin(args.token);
       await resetAdminPayload();
-      try {
-        await invalidateSitemapCache();
-      } catch (err) {
-        console.error("[actions] sitemap cache invalidate failed:", err instanceof Error ? err.message : err);
-      }
       return { ok: true as const };
     },
   },

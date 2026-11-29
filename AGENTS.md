@@ -25,7 +25,8 @@ live artifact's database from here.
   when the Blob store is connected to the project.
 - `icon.webp` (binary) is intentionally not in the repo — snapshot
   pushes only carry UTF-8 text files.
-- The Vercel deployment starts from the built-in catalog in
-  `client/src/App.tsx`. The live site's 198 imported videos are NOT
-  here; they are re-imported through the Vercel admin panel's CSV
-  import.
+- The live site's catalog comes from the saved admin state in the
+  Blob store (`data/admin-state.json`), served per page by
+  `api/catalog.ts` (the built-in catalog in `client/src/App.tsx` is
+  only a fallback). The live site's imported videos are NOT in this
+  repo; they are managed through the Vercel admin panel's CSV import.

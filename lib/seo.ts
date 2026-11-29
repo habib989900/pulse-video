@@ -17,18 +17,16 @@ import type { VercelRequest } from "@vercel/node";
 import {
   buildEffective,
   buildRobotsTxt,
-  buildSitemapXml,
   cleanDesc,
   isVideoFileUrl,
   isoDateFromDays,
   isoDuration,
-  parseAdminState,
   publicUrl,
   slugify,
   resolveEmbed,
   type Video,
 } from "./catalog.js";
-import { getAdminPayload } from "./store.js";
+import { getEffective, getEffectiveAdmin } from "./store.js";
 
 /** Site base (origin + "/") for the incoming request, from the
     forwarded proto/host Vercel sets. Falls back to the live origin
@@ -40,29 +38,15 @@ export function siteBaseFromRequest(req: VercelRequest): string {
   return `${proto}://${host}/`;
 }
 
-export async function renderSitemapXml(base: string): Promise<string> {
-  return (await renderSitemapXmlDetailed(base)).xml;
-}
-
-/* Same build, but reports whether the saved admin payload was
-   actually read: the sitemap handler must only cache a build made
-   from the real payload, never the built-in fallback served when
-   the store read fails (caching that would freeze the sitemap on
-   the catalog without the owner's imports). */
-export async function renderSitemapXmlDetailed(base: string): Promise<{ xml: string; payloadOk: boolean }> {
-  let payload: string | null = null;
-  let payloadOk = true;
-  try {
-    payload = await getAdminPayload();
-  } catch (err) {
-    console.error(
-      "[seo] admin payload read failed, serving built-in catalog:",
-      err instanceof Error ? err.message : err,
-    );
-    payloadOk = false;
-  }
-  const eff = buildEffective(parseAdminState(payload));
-  return { xml: buildSitemapXml(base, eff), payloadOk };
+/* Sitemap INDEX for the split sitemap (2026-11-29): /sitemap.xml
+   lists the chunk files instead of every URL. Only chunk count +
+   URLs — no video XML — so it is cheap to build per request. */
+export function buildSitemapIndex(base: string, chunkCount: number): string {
+  const locs = Array.from(
+    { length: chunkCount },
+    (_, n) => `  <sitemap>\n    <loc>${escAttr(publicUrl(base, `/sitemap-${n}.xml`))}</loc>\n  </sitemap>`,
+  );
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locs.join("\n")}\n</sitemapindex>\n`;
 }
 
 export function renderRobotsTxt(base: string): string {
@@ -231,17 +215,20 @@ export function buildRoutePageMeta(
 }
 
 /** The effective video (if any) for a video page, plus the site brand
-    from the saved admin texts. Null when the id is not a video. */
+    from the saved admin texts. Null when the id is not a video — and
+    null when the effective catalog cannot be loaded at all (same as
+    today's payload-read failure path); a stale cached catalog still
+    serves the video instead of a false 404. */
 export async function getVideoForPage(videoId: string): Promise<{ video: Video; brand: string } | null> {
-  let payload: string | null = null;
+  let eff: Awaited<ReturnType<typeof getEffective>>;
+  let admin: Awaited<ReturnType<typeof getEffectiveAdmin>>;
   try {
-    payload = await getAdminPayload();
+    eff = await getEffective();
+    admin = await getEffectiveAdmin();
   } catch (err) {
-    console.error("[seo] admin payload read failed for video page:", err instanceof Error ? err.message : err);
+    console.error("[seo] effective catalog unavailable for video page:", err instanceof Error ? err.message : err);
     return null;
   }
-  const admin = parseAdminState(payload);
-  const eff = buildEffective(admin);
   const video = eff.videos.find((v) => v.id === videoId);
   if (!video) return null;
   return { video, brand: admin.texts.siteName || "DESI PORN" };

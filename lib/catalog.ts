@@ -917,7 +917,7 @@ export const isoDuration = (sec: number) => {
 
 export type SitemapData = { videos: Video[]; categories: { name: string }[]; creators: { name: string }[]; channels: { name: string }[]; tags: { name: string; count: number }[] };
 
-export function buildSitemapXml(base: string, d: SitemapData): string {
+export function buildSitemapXml(base: string, d: SitemapData, opts?: { includeHeader?: boolean }): string {
   const today = new Date().toISOString().slice(0, 10);
   /* A video's lastmod is its real date when known, otherwise the tag
      is omitted entirely: stamping every dateless video "today" would
@@ -932,7 +932,12 @@ export function buildSitemapXml(base: string, d: SitemapData): string {
     seen.add(loc);
     return `  <url>\n    <loc>${xmlEsc(loc)}</loc>${lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ""}\n    <changefreq>${freq}</changefreq>\n    <priority>${prio}</priority>${extra ? `\n${extra}` : ""}\n  </url>`;
   };
-  const out: string[] = [
+  /* The 10 header rows (home, feeds, tabs) belong in chunk 0 of a
+     split sitemap only: chunks 1+ carry videos and must not repeat
+     them, or the split would list the same URL twice. Default true
+     so the existing single-file callers (admin download, full build)
+     are unchanged. */
+  const out: string[] = opts?.includeHeader === false ? [] : [
     url("/", today, "daily", "1.0"),
     url("/most-popular", today, "daily", "0.8"),
     url("/latest-updates", today, "daily", "0.8"),

@@ -15,8 +15,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildRoutePageMeta, buildVideoPageMeta, getVideoForPage, injectVideoMeta, siteBaseFromRequest } from "../lib/seo.js";
-import { buildEffective, parseAdminState } from "../lib/catalog.js";
-import { getAdminPayload } from "../lib/store.js";
+import { getEffective, getEffectiveAdmin } from "../lib/store.js";
 
 export const config = { maxDuration: 10 };
 
@@ -67,8 +66,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(404).send(html);
   };
   const send200 = () => {
+    /* Edge-cache page HTML for an hour (was s-maxage=60): the
+       repeat-visit MISS in the baseline came from the 60 s TTL
+       expiring between measurements. Meta can be up to 1 h stale at
+       the edge after an admin edit; SWR revalidates in the
+       background. The catalog is mostly static now, so this is the
+       right trade. 404s stay no-store. */
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=60");
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400");
+    res.setHeader("CDN-Cache-Control", "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400");
     return res.status(200).send(html);
   };
   if (route) {
@@ -76,9 +82,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
        unknown slug is a real 404 (status 404, shell content) so the
        client shows its 404 page and crawlers do not see a soft 404. */
     try {
-      const payload = await getAdminPayload();
-      const admin = parseAdminState(payload);
-      const eff = buildEffective(admin);
+      const eff = await getEffective();
+      const admin = await getEffectiveAdmin();
       const brand = admin.texts.siteName || "DESI PORN";
       const meta = buildRoutePageMeta(siteBaseFromRequest(req), route, brand, eff);
       if (!meta) return send404();

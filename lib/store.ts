@@ -107,38 +107,43 @@ export async function deleteComment(id: number): Promise<void> {
   const rows = await readJson<CommentRow[]>(COMMENTS_PATH, "comments.json", []);
   await writeJson(COMMENTS_PATH, "comments.json", rows.filter((r) => r.id !== id));
 }
-/* Prebuilt sitemap cache (speed round, item 3): one document holding
-   the built sitemap XML per site origin, so /sitemap.xml serves a
-   stored string instead of re-reading the 233 KB admin payload and
-   rebuilding ~300 KB of XML on every request. Keyed by origin so a
-   Preview deployment can never poison Production's copy (each
-   origin's entry is built from its own request). Entries are
-   invalidated (wiped) on every admin save/reset; a 24 h TTL in the
-   handler is the safety valve if an invalidation is ever missed. */
-const SITEMAP_CACHE_PATH = "data/sitemap-cache.json";
-
-export interface SitemapCacheEntry {
-  xml: string;
-  builtAt: number; // ms epoch
+/* ---- Raw-text Blob documents (sitemap chunks, 2026-11-29) ----
+   Sitemap chunks are stored as plain .xml files, NOT JSON-wrapped,
+   one file per catalog version per chunk (see api/sitemap.ts). These
+   mirror readJson/writeJson but for raw text. */
+export async function readRawText(blobPath: string, localFile: string): Promise<string | null> {
+  const local = localDir();
+  if (local) {
+    try {
+      return await readFile(path.join(local, localFile), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+  }
+  const token = blobToken();
+  if (!token) throw new Error("BLOB_READ_WRITE_TOKEN is not set — connect a Blob store to the project.");
+  const result = await get(blobPath, { access: "private", token, useCache: false });
+  if (!result || result.statusCode !== 200 || !result.stream) return null;
+  return await new Response(result.stream).text();
 }
 
-export interface SitemapCacheDoc {
-  entries: Record<string, SitemapCacheEntry>;
-}
-
-export async function getSitemapCache(origin: string): Promise<SitemapCacheEntry | null> {
-  const doc = await readJson<SitemapCacheDoc | null>(SITEMAP_CACHE_PATH, "sitemap-cache.json", null);
-  return doc?.entries?.[origin] ?? null;
-}
-
-export async function saveSitemapCache(origin: string, xml: string): Promise<void> {
-  const doc = (await readJson<SitemapCacheDoc | null>(SITEMAP_CACHE_PATH, "sitemap-cache.json", null)) ?? { entries: {} };
-  doc.entries[origin] = { xml, builtAt: Date.now() };
-  await writeJson(SITEMAP_CACHE_PATH, "sitemap-cache.json", doc);
-}
-
-export async function invalidateSitemapCache(): Promise<void> {
-  await writeJson(SITEMAP_CACHE_PATH, "sitemap-cache.json", { entries: {} });
+export async function writeRawText(blobPath: string, localFile: string, text: string, contentType: string): Promise<void> {
+  const local = localDir();
+  if (local) {
+    await mkdir(local, { recursive: true });
+    await writeFile(path.join(local, localFile), text, "utf8");
+    return;
+  }
+  const token = blobToken();
+  if (!token) throw new Error("BLOB_READ_WRITE_TOKEN is not set — connect a Blob store to the project.");
+  await put(blobPath, text, {
+    access: "private",
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType,
+    token,
+  });
 }
 
 function blobToken(): string | undefined {
@@ -427,4 +432,18 @@ export async function getEffective(): Promise<EffectiveCatalog> {
     cached entry, so the site view pays no second parse. */
 export async function getEffectiveAdmin(): Promise<AdminState> {
   return (await loadEffective()).admin;
+}
+
+/** The version key of the currently cached effective catalog (Blob
+    head uploadedAt:size, or local file mtime:size), or null when no
+    entry is cached or the entry was built without a version
+    ("rebuilt:<ts>" — a head() failure left the version unknown).
+    Sitemap chunk filenames use this so a chunk file always names the
+    catalog version it was built from; a null key means "build and
+    serve, but do not write a versioned file". Call only after
+    getEffective()/getEffectiveAdmin() so the cache is loaded. */
+export function getEffectiveVersionKey(): string | null {
+  const k = effectiveCache?.key ?? null;
+  if (!k || k.startsWith("rebuilt:")) return null;
+  return k;
 }

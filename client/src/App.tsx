@@ -2459,8 +2459,24 @@ export function App() {
     const text = fileTextQ.data ?? "";
     if (fileView !== "sitemap" || !text) return null;
     const locs = [...text.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1] ?? "");
+    /* The live sitemap is now an index listing chunk files
+       (sitemap-0.xml, …), not the full URL list — counting its
+       <loc> rows as videos/categories would read "4 URLs, 0 videos"
+       for a 6,507-URL sitemap. Report the chunk count instead. */
+    if (text.includes("<sitemapindex")) {
+      return {
+        isIndex: true,
+        total: locs.length,
+        videos: 0,
+        categories: 0,
+        creators: 0,
+        channels: 0,
+        tags: 0,
+      };
+    }
     const has = (re: RegExp) => (u: string) => re.test(u);
     return {
+      isIndex: false,
       total: locs.length,
       videos: locs.filter(has(/\/video\//)).length,
       categories: locs.filter(has(/\/categories\//)).length,
@@ -3667,7 +3683,9 @@ export function App() {
                 <>
                   <p className="mt-1 text-sm text-[var(--dim)]">
                     {fileView === "sitemap"
-                      ? <>Generated from the live catalog — {c?.total ?? 0} URLs ({c?.videos ?? 0} videos, {c?.categories ?? 0} categories, {c?.creators ?? 0} models, {c?.channels ?? 0} channels, {c?.tags ?? 0} tags). New videos and taxonomy appear here automatically. The URLs are real clean paths with no # fragment, because crawlers strip fragments and would see every URL as the home page; opening one of these paths resolves to the same page. This page is the in-app preview: download the file and place it at the root as /sitemap.xml so crawlers can fetch it.</>
+                      ? c?.isIndex
+                        ? <>Sitemap index — {c?.total ?? 0} chunk files. Crawlers follow the index to the chunk files, which together list every video and taxonomy page; new videos and taxonomy appear there automatically. This page is the in-app preview: download the file and place it at the root as /sitemap.xml so crawlers can fetch it.</>
+                        : <>Generated from the live catalog — {c?.total ?? 0} URLs ({c?.videos ?? 0} videos, {c?.categories ?? 0} categories, {c?.creators ?? 0} models, {c?.channels ?? 0} channels, {c?.tags ?? 0} tags). New videos and taxonomy appear here automatically. The URLs are real clean paths with no # fragment, because crawlers strip fragments and would see every URL as the home page; opening one of these paths resolves to the same page. This page is the in-app preview: download the file and place it at the root as /sitemap.xml so crawlers can fetch it.</>
                       : <>No # anywhere in this file: in robots.txt a # starts a comment, so the old Disallow: /#/… lines were each read as Disallow: / — blocking the whole site. The file now allows everything and points crawlers to the sitemap. This page is the in-app preview: this site is served as a single page, so if the site is hosted on a domain with real paths, place the downloaded robots.txt and sitemap.xml at the domain root.</>}
                   </p>
                   <div className="mt-4 flex flex-wrap gap-2">
