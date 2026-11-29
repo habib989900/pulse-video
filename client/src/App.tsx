@@ -1957,6 +1957,7 @@ export function App() {
   const [, setFeed] = useState<(typeof FEED_TABS)[number]>("For you");
   const [chip, setChip] = useState("All");
   const [letter, setLetter] = useState("Popular");
+  const [modelLetter, setModelLetter] = useState("Popular");
   const [modelPage, setModelPage] = useState(1);
   const [channelPage, setChannelPage] = useState(1);
   const [channelQuery, setChannelQuery] = useState("");
@@ -2000,6 +2001,7 @@ export function App() {
   const [tagsOverflow, setTagsOverflow] = useState(false);
   const tagsRef = useRef<HTMLDivElement>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentFormOpen, setCommentFormOpen] = useState(false);
   const [listing, setListing] = useState<Listing | null>(null);
   const [navLoading, setNavLoading] = useState(false);
   const [sortBy, setSortBy] = useState("Newest");
@@ -2261,6 +2263,8 @@ export function App() {
     onSuccess: () => {
       setCommentText("");
       setCommentError("");
+      setCommentFormOpen(false);
+      setCommentsOpen(true);
       qc.invalidateQueries({ queryKey: ["comments", current?.id ?? ""] });
     },
     onError: (e) => setCommentError(e instanceof Error ? e.message : "Could not post the comment — try again."),
@@ -2806,6 +2810,7 @@ export function App() {
      popular video's thumbnail instead of a text row. */
   const topByCategory = useMemo(() => {
     const m = new Map<string, Video>();
+    const used = new Set<string>();
     for (const c of CATEGORIES) {
       /* Same rule as the category count and the category listing:
          the video's category, or one of its tags — otherwise a
@@ -2813,9 +2818,13 @@ export function App() {
          with it) would pick a thumbnail-less video and the card
          would show only the white placeholder. */
       const pool = VIDEOS.filter((v) => v.category === c.name || v.tags.includes(c.name.toLowerCase()));
-      const withThumb = [...pool].sort((a, b) => b.views - a.views).find((v) => v.thumbnailUrl);
-      const top = withThumb ?? [...pool].sort((a, b) => b.views - a.views)[0];
-      if (top) m.set(c.name, top);
+      const sorted = [...pool].sort((a, b) => b.views - a.views);
+      /* A cover thumbnail must not repeat on another category's card:
+         one video was the cover of 9 categories at once. Pick the
+         most-viewed video in the pool that no earlier category has
+         already taken as its cover (thumbnail first, as before). */
+      const top = sorted.find((v) => v.thumbnailUrl && !used.has(v.id)) ?? sorted.find((v) => !used.has(v.id));
+      if (top) { m.set(c.name, top); used.add(top.id); }
     }
     return m;
   }, [CATEGORIES, VIDEOS]);
@@ -3181,14 +3190,18 @@ export function App() {
      with the demo catalog gone, empty entries would otherwise parade
      "0 videos" rows. */
   const modelsWithVideos = CREATORS.filter((c) => c.videos > 0);
+  /* Models-tab letter filter (same LETTERS row as the Tags tab):
+     "Popular" keeps the most-videos order; a letter shows only the
+     models whose name starts with it. */
+  const shownModels = modelLetter === "Popular" ? modelsWithVideos : modelLetter === "0-9" ? modelsWithVideos.filter((c) => /^[0-9]/.test(c.name)) : modelLetter === "#" ? modelsWithVideos.filter((c) => !/^[a-z0-9]/i.test(c.name)) : modelsWithVideos.filter((c) => c.name.toUpperCase().startsWith(modelLetter));
   const channelsWithVideos = CHANNELS.filter((ch) => Number(ch.videos) > 0);
   const modelsPerPage = 12;
-  const totalModelPages = Math.max(1, Math.ceil(modelsWithVideos.length / modelsPerPage));
+  const totalModelPages = Math.max(1, Math.ceil(shownModels.length / modelsPerPage));
   /* Clamp the page like listings do: if the catalog shrank (admin
      deletes) the stored page can point past the end and would render
      an empty Models page. */
   const safeModelPage = Math.min(modelPage, totalModelPages);
-  const modelSlice = modelsWithVideos.slice((safeModelPage - 1) * modelsPerPage, safeModelPage * modelsPerPage);
+  const modelSlice = shownModels.slice((safeModelPage - 1) * modelsPerPage, safeModelPage * modelsPerPage);
   /* Channels pagination (item 15): the Channels tab used to render all
      ~330 channels on one page. It now pages like Models — 12 per page —
      over the search-filtered list, so a search always starts on page 1. */
@@ -3576,14 +3589,23 @@ export function App() {
 
             <div className="mt-6 border-t border-[var(--border)] pt-4">
               <h2 className="font-display text-xl font-extrabold text-white">Comments <span className="text-[var(--dim)]">{commentCount}</span></h2>
-              {/* Write a comment — stored on the server, so every visitor
-                  sees the same thread. */}
-              <form className="mt-4 space-y-2.5" onSubmit={(e) => { e.preventDefault(); submitComment.mutate(); }}>
-                <input aria-label="Your name" value={commentName} onChange={(e) => setCommentName(e.target.value)} placeholder="Your name" maxLength={60} className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
-                <textarea aria-label="Write a comment" value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder="Write a comment…" rows={2} maxLength={1000} className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
-                {commentError && <p role="alert" className="rounded-xl bg-red-500/15 px-4 py-2.5 text-sm font-semibold text-red-300">{commentError}</p>}
-                <button type="submit" disabled={submitComment.isPending} className="rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50">{submitComment.isPending ? "Posting…" : "Post comment"}</button>
-              </form>
+              {/* The comment box stays closed until the visitor taps
+                  "Write a comment" — the form no longer takes up space
+                  on every video page. After posting, the form closes
+                  and the thread opens so the new comment is visible. */}
+              {commentFormOpen ? (
+                <form className="mt-4 space-y-2.5" onSubmit={(e) => { e.preventDefault(); submitComment.mutate(); }}>
+                  <input aria-label="Your name" value={commentName} onChange={(e) => setCommentName(e.target.value)} placeholder="Your name" maxLength={60} className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
+                  <textarea aria-label="Write a comment" value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder="Write a comment…" rows={2} maxLength={1000} className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-sm text-white placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:outline-none" />
+                  {commentError && <p role="alert" className="rounded-xl bg-red-500/15 px-4 py-2.5 text-sm font-semibold text-red-300">{commentError}</p>}
+                  <div className="flex items-center gap-4">
+                    <button type="submit" disabled={submitComment.isPending} className="rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50">{submitComment.isPending ? "Posting…" : "Post comment"}</button>
+                    <button type="button" onClick={() => setCommentFormOpen(false)} className="py-2.5 font-semibold text-[var(--dim)]">Cancel</button>
+                  </div>
+                </form>
+              ) : (
+                <button type="button" onClick={() => setCommentFormOpen(true)} className="mt-4 flex w-full items-center justify-center gap-2 rounded-full border border-[var(--border)] py-2.5 font-bold text-white"><Icon n="comment" size={16} tone="accent" /> Write a comment</button>
+              )}
               {commentsOpen ? (
                 <div className="mt-4 space-y-4">
                   {commentsQ.isPending && <p className="text-sm text-[var(--dim)]">Loading comments…</p>}
@@ -4081,7 +4103,20 @@ export function App() {
               <span className="font-semibold text-zinc-200">Models</span>
             </nav>
             <h1 className="font-display mt-3 text-xl font-black leading-tight text-white sm:text-2xl">Models with the Most Videos</h1>
-            <p className="mt-1 text-[13px] text-[var(--dim)]">{modelsWithVideos.length} models</p>
+            <p className="mt-1 text-[13px] text-[var(--dim)]">{shownModels.length} models</p>
+            <div className="mt-4 flex flex-wrap gap-2.5">
+              {LETTERS.map((l) => (
+                <button key={l} type="button" aria-pressed={modelLetter === l} aria-label={l === "Popular" ? "Most popular models" : `Models starting with ${l}`} onClick={() => { setModelLetter(l); setModelPage(1); scrollTopInstant(); }} className={`flex items-center justify-center font-semibold ${l === "Popular" ? "rounded-full px-5" : "h-11 w-11 rounded-full text-sm"} ${modelLetter === l ? "bg-white text-black" : "bg-[var(--surface2)] text-white"}`} style={l === "Popular" ? { height: 48 } : undefined}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            {shownModels.length === 0 && (
+              <div className="py-10 text-center">
+                <p className="text-sm text-[var(--dim)]">No models under “{modelLetter}” in the catalog yet.</p>
+                <button type="button" onClick={() => { setModelLetter("Popular"); setModelPage(1); scrollTopInstant(); }} className="mt-4 rounded-full bg-[var(--accent)] px-6 py-2.5 text-sm font-bold text-white transition active:scale-95">Browse popular models</button>
+              </div>
+            )}
             <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4">
               {modelSlice.map((c) => (
                 <div key={c.name} className="flex flex-col items-center text-center">
@@ -4091,7 +4126,7 @@ export function App() {
                 </div>
               ))}
             </div>
-            <Pagination page={safeModelPage} total={totalModelPages} nextLabel={btnLabel("next", "Next")} onChange={(p) => { setModelPage(p); scrollTopInstant(); }} />
+            {shownModels.length > 0 && <Pagination page={safeModelPage} total={totalModelPages} nextLabel={btnLabel("next", "Next")} onChange={(p) => { setModelPage(p); scrollTopInstant(); }} />}
           </section>
         )}
 
