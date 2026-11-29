@@ -4,7 +4,7 @@ import { api, type CardVideo, type CreatorRow, type ViewerState } from "./api";
 import { cardThumbUrl, fullThumbUrl, previewUrlFor } from "./thumb";
 import {
   cleanDesc, DEFAULT_ADS, DEFAULT_BUTTONS, DEFAULT_SEO, DEFAULT_TEXTS, fmtDur, fmtViews, isVideoFileUrl,
-  isoDateFromDays, isoDuration, parseAdminState, publicUrl, resolveEmbed, slugify, timeAgo,
+  isoDateTimeFromDays, isoDuration, parseAdminState, publicUrl, resolveEmbed, slugify, timeAgo,
 } from "../../lib/catalog";
 import type { AdCreative, AdminState, Video } from "../../lib/catalog";
 
@@ -3383,7 +3383,7 @@ export function App() {
         isFamilyFriendly: false,
         genre: current.category,
         ...(ogImage ? { thumbnailUrl: [ogImage] } : {}),
-        ...(current.hasDate ? { uploadDate: isoDateFromDays(current.days) } : {}),
+        ...(current.hasDate ? { uploadDate: isoDateTimeFromDays(current.days) } : {}),
         ...(dur ? { duration: dur } : {}),
         ...(embSrc ? { embedUrl: embSrc.src } : {}),
         ...(embSrc && embSrc.kind === "file" ? { contentUrl: embSrc.src } : {}),

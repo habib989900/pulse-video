@@ -908,6 +908,13 @@ const xmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").rep
 /* ISO date (YYYY-MM-DD) for a video whose age is tracked in days. */
 export const isoDateFromDays = (days: number) => { const d = new Date(); d.setDate(d.getDate() - Math.max(0, Math.floor(days))); return d.toISOString().slice(0, 10); };
 
+/* ISO-8601 datetime (YYYY-MM-DDT00:00:00Z) for a video whose age is
+   tracked in days — VideoObject uploadDate needs a full datetime WITH
+   a time zone; a bare date ("2023-10-31") is flagged by Google as an
+   invalid datetime with a missing time zone. The sitemap keeps the
+   bare date (lastmod / video:publication_date accept it). */
+export const isoDateTimeFromDays = (days: number) => `${isoDateFromDays(days)}T00:00:00Z`;
+
 /* ISO-8601 duration (PT#H#M#S) for structured data. */
 export const isoDuration = (sec: number) => {
   if (!sec || sec <= 0) return undefined;
