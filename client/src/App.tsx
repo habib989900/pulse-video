@@ -289,6 +289,54 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview, alt }: { v
    the viewer lingers on warms its resolve so opening the video
    starts playback instead of waiting on the server round-trip. */
 const prefetchedResolveIds = new Set<string>();
+/* Skeleton placeholders for the first load: the same shapes as the
+   real cards, so the page looks like the site from the first paint
+   instead of flashing empty sections and "0 videos". */
+function VideoCardSkeleton() {
+  return (
+    <div aria-hidden="true">
+      <div className="pv-skeleton aspect-video rounded-xl" />
+      <div className="mt-3 space-y-2">
+        <div className="pv-skeleton h-4 w-11/12 rounded" />
+        <div className="pv-skeleton h-3.5 w-2/3 rounded" />
+        <div className="pv-skeleton h-3.5 w-1/2 rounded" />
+      </div>
+    </div>
+  );
+}
+function ModelSkeleton() {
+  return (
+    <div aria-hidden="true" className="flex w-[160px] shrink-0 snap-start flex-col items-center text-center sm:w-auto">
+      <div className="pv-skeleton aspect-square w-full rounded-[12px]" />
+      <div className="pv-skeleton mt-2 h-4 w-24 rounded" />
+      <div className="pv-skeleton mt-1.5 h-3 w-16 rounded" />
+    </div>
+  );
+}
+function ChannelSkeleton() {
+  return (
+    <div aria-hidden="true" className="flex items-baseline justify-between border-b border-[var(--border)] py-3">
+      <div className="pv-skeleton h-4 w-40 rounded" />
+      <div className="pv-skeleton h-3 w-16 rounded" />
+    </div>
+  );
+}
+/* One home video section's worth of skeletons: the real heading text
+   (it never changes while loading) above placeholder cards in the
+   exact grid the real videos will take. */
+function VideoSectionSkeleton({ title, count, pt }: { title: string | undefined; count: number; pt?: string }) {
+  return (
+    <section aria-label={`${title ?? "Videos"} (loading)`} className={pt ?? "pt-7"}>
+      <div className="flex items-baseline justify-between">
+        <h2 className="font-display text-lg font-black text-white sm:text-xl">{title}</h2>
+        <div className="pv-skeleton h-4 w-14 rounded" aria-hidden="true" />
+      </div>
+      <div className="mx-auto mt-3 grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: count }, (_, i) => <VideoCardSkeleton key={i} />)}
+      </div>
+    </section>
+  );
+}
 function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, onToggleLike, onOpenListing }: { v: Video; onOpen: (v: Video) => void; wide?: boolean; rank?: number; badge?: string; hideMeta?: boolean; priority?: boolean; liked?: boolean; onToggleLike?: () => void; onOpenListing?: (l: Listing) => void }) {
   /* NEW is derived from the video's real age (<= 6 days), never from the
      stored badgeNew flag — that flag is set at import and never expires,
@@ -3753,7 +3801,7 @@ export function App() {
               </nav>
               <button type="button" onClick={() => listingBack(listing)} className="mt-3 rounded-full border border-[var(--border)] px-3 py-1.5 text-xs font-bold text-white transition active:scale-95">{`← Back to ${listingSegment(listing)}`}</button>
               <h1 className="font-display mt-4 text-xl font-black capitalize leading-tight text-white sm:text-2xl">{heading}</h1>
-              <p className="mt-1 text-[13px] text-[var(--dim)]">{listingCount(listing, list)}</p>
+              {adminQ.isPending ? <div className="pv-skeleton mt-1 h-4 w-24 rounded" aria-hidden="true" /> : <p className="mt-1 text-[13px] text-[var(--dim)]">{listingCount(listing, list)}</p>}
               {listing.kind === "feed" && (
                 <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Period filter">
                   <span className="text-sm font-semibold text-[var(--dim)]">Period:</span>
@@ -3819,7 +3867,11 @@ export function App() {
                 </button>
               </div>
 
-              {list.length === 0 ? (
+              {adminQ.isPending ? (
+                <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
+                  {Array.from({ length: 6 }, (_, i) => <VideoCardSkeleton key={i} />)}
+                </div>
+              ) : list.length === 0 ? (
                 <div className="py-12 text-center">
                   {base.length === 0 ? (
                     <>
@@ -3872,8 +3924,49 @@ export function App() {
 
             <AdSlot ad={ads.homeTop} label="Home top ad" />
 
+            {/* First load: while the catalog downloads, show skeleton
+                sections in the real layout — the page looks like the
+                site from the first paint instead of flashing empty
+                sections. Each real section replaces its skeleton the
+                moment its data arrives. */}
+            {adminQ.isPending && (
+              <>
+                <VideoSectionSkeleton title={texts.secTrending} count={5} pt="pt-5" />
+                <VideoSectionSkeleton title={texts.secLatest} count={5} pt="pt-7" />
+                <VideoSectionSkeleton title="Recommended for you" count={5} pt="pt-7" />
+                <section aria-label="Popular models (loading)" className="pt-9">
+                  <div className="flex items-baseline justify-between">
+                    <h2 className="font-display text-lg font-black text-white sm:text-xl">{texts.secModels}</h2>
+                    <div className="pv-skeleton h-4 w-14 rounded" aria-hidden="true" />
+                  </div>
+                  <div className="no-scrollbar -mx-4 mt-4 flex gap-5 overflow-x-auto px-4 pb-1 [scroll-snap-type:x_mandatory] sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-6">
+                    {Array.from({ length: 6 }, (_, i) => <ModelSkeleton key={i} />)}
+                  </div>
+                </section>
+                <section aria-label="Channels (loading)" className="pt-9">
+                  <div className="flex items-baseline justify-between">
+                    <h2 className="font-display text-lg font-black text-white sm:text-xl">{texts.secChannels}</h2>
+                    <div className="pv-skeleton h-4 w-14 rounded" aria-hidden="true" />
+                  </div>
+                  <div className="mt-2">
+                    {Array.from({ length: 5 }, (_, i) => <ChannelSkeleton key={i} />)}
+                  </div>
+                </section>
+                <section aria-label="Because you watch (loading)" className="pt-9">
+                  <div className="flex items-baseline justify-between">
+                    <div className="pv-skeleton h-6 w-56 rounded" aria-hidden="true" />
+                    <div className="pv-skeleton h-4 w-14 rounded" aria-hidden="true" />
+                  </div>
+                  <div className="mx-auto mt-3 grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
+                    {Array.from({ length: 5 }, (_, i) => <VideoCardSkeleton key={i} />)}
+                  </div>
+                </section>
+                <VideoSectionSkeleton title={texts.secTopRated} count={6} pt="pt-9" />
+              </>
+            )}
+
             {trending.length > 0 && (
-            <section aria-label="Trending now" className="pt-5">
+            <section aria-label="Trending now" className="pv-reveal pt-5">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTrending}</h2>
                 <a href="/most-popular" onClick={(e) => { e.preventDefault(); setFeed("Trending"); openListing({ kind: "feed", name: "Trending" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -3886,7 +3979,7 @@ export function App() {
             )}
 
             {latestHome.length > 0 && (
-            <section aria-label="Latest videos" className="pt-7">
+            <section aria-label="Latest videos" className="pv-reveal pt-7" style={{ animationDelay: "120ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{chip === "All" ? texts.secLatest : `${chip} videos`}</h2>
                 <a  href={routeForListing({ kind: "feed", name: "New" })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "feed", name: "New" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -3904,7 +3997,7 @@ export function App() {
             )}
 
             {recommendedList.length > 0 && (
-            <section aria-label="Recommended for you" className="pt-7">
+            <section aria-label="Recommended for you" className="pv-reveal pt-7" style={{ animationDelay: "240ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">Recommended for you</h2>
                 <a href="/recommended" onClick={(e) => { e.preventDefault(); setFeed("Recommended"); openListing({ kind: "feed", name: "Recommended" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -3921,7 +4014,7 @@ export function App() {
                 the Models tab. With none, the section hides instead of
                 parading "0 videos" entries. */}
             {CREATORS.some((c) => c.videos > 0) && (
-            <section aria-label="Popular models" className="pt-9">
+            <section aria-label="Popular models" className="pv-reveal pt-9" style={{ animationDelay: "360ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secModels}</h2>
                 <a  href={routeForTab("creators")}  onClick={(e) => { e.preventDefault(); goTab("creators"); }} className="py-1 text-[13px] text-[var(--dim)]">All models</a>
@@ -3942,7 +4035,7 @@ export function App() {
                 are showcased on home; empty ones stay on the Channels
                 tab, and the section hides when none qualify. */}
             {CHANNELS.some((ch) => Number(ch.videos) > 0) && (
-            <section aria-label="Channels" className="pt-9">
+            <section aria-label="Channels" className="pv-reveal pt-9" style={{ animationDelay: "480ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secChannels}</h2>
                 <a  href={routeForTab("channels")}  onClick={(e) => { e.preventDefault(); goTab("channels"); }} className="py-1 text-[13px] text-[var(--dim)]">All channels</a>
@@ -3959,7 +4052,7 @@ export function App() {
             )}
 
             {becauseList.length > 0 && (
-            <section aria-label={`Because you watch ${becauseCat}`} className="pt-9">
+            <section aria-label={`Because you watch ${becauseCat}`} className="pv-reveal pt-9" style={{ animationDelay: "600ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secBecause} {becauseCat}</h2>
                 <a  href={routeForListing({ kind: "category", name: becauseCat })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "category", name: becauseCat }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
@@ -3972,7 +4065,7 @@ export function App() {
             )}
 
             {topRated.length > 0 && (
-            <section aria-label="Top rated" className="pt-9">
+            <section aria-label="Top rated" className="pv-reveal pt-9" style={{ animationDelay: "720ms" }}>
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-black sm:text-xl text-white">{texts.secTopRated}</h2>
                 <a href="/top-rated" onClick={(e) => { e.preventDefault(); setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>

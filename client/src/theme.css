@@ -63,6 +63,19 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Ari
 .pv-spinner { animation: pv-spin .8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .pv-spinner { animation-duration: 2.4s; } }
 
+/* Skeleton loading: gray placeholder cards in the real layout, shown
+   while the catalog downloads, so the page never looks empty or
+   "0 videos". A slow sheen moves across them, like the loading
+   states on the big video sites. */
+@keyframes pv-shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+.pv-skeleton { background: linear-gradient(90deg, var(--surface2) 25%, var(--surface) 50%, var(--surface2) 75%); background-size: 800px 100%; animation: pv-shimmer 1.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .pv-skeleton { animation: none; } }
+/* Staged reveal: after the catalog arrives, home sections fade in one
+   after another instead of flashing in all at once. */
+@keyframes pv-reveal { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.pv-reveal { animation: pv-reveal .5s ease both; }
+@media (prefers-reduced-motion: reduce) { .pv-reveal { animation: none; } }
+
 /* Double-tap seek cue ("-10s" / "+10s"): pops in, then fades out.
    The element is removed by a timeout just after the animation ends. */
 @keyframes pv-seek-flash { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
