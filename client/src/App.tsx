@@ -377,7 +377,7 @@ function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, on
           models (wraps and grows as far as the models need — never
           clipped), and the rating/views/age meta below. The channel
           shows even when a video has no models. */}
-      <a href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); onOpen(v); }} className={`mt-2 line-clamp-1 block text-left text-[13px] font-semibold leading-[1.35] text-white sm:text-sm ${wideCls}`}>{v.title}</a>
+      <a href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); onOpen(v); }} className={`mt-2 line-clamp-1 text-left text-[13px] font-semibold leading-[1.35] text-white sm:text-sm ${wideCls}`}>{v.title}</a>
       {(channel || models.length > 0) && (
         <div className={`mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-[13px] ${wideCls}`}>
           {channel && (onOpenListing ? (
@@ -3973,7 +3973,7 @@ export function App() {
                 <a key={ch.name}  href={routeForListing({ kind: "channel", name: ch.name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "channel", name: ch.name }); }} className="relative block overflow-hidden rounded-xl text-left transition active:scale-[0.98]" style={{ aspectRatio: "16/9", background: `linear-gradient(135deg, ${ch.g[0]}, ${ch.g[1]})` }} aria-label={`Channel ${ch.name}`}>
                   <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" aria-hidden="true" />
                   <span className="absolute inset-x-3 bottom-2.5">
-                    <span className="font-display block line-clamp-1 text-sm font-extrabold text-white">{ch.name}</span>
+                    <span className="font-display line-clamp-1 text-sm font-extrabold text-white">{ch.name}</span>
                     <span className="block text-xs text-zinc-300">{ch.videos} video{Number(ch.videos) === 1 ? "" : "s"}</span>
                   </span>
                 </a>
