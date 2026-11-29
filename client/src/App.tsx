@@ -2009,7 +2009,7 @@ export function App() {
   const [modelPage, setModelPage] = useState(1);
   const [channelPage, setChannelPage] = useState(1);
   const [channelQuery, setChannelQuery] = useState("");
-  const [latestCount, setLatestCount] = useState(5);
+  const [latestCount, setLatestCount] = useState(6);
   const [current, setCurrent] = useState<Video | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -2790,7 +2790,7 @@ export function App() {
   }, [query]);
 
   const newest = useMemo(() => [...VIDEOS].sort((a, b) => a.days - b.days), [VIDEOS]);
-  const trending = useMemo(() => [...VIDEOS].sort((a, b) => b.views - a.views).slice(0, 5), [VIDEOS]);
+  const trending = useMemo(() => [...VIDEOS].sort((a, b) => b.views - a.views).slice(0, 6), [VIDEOS]);
   const latestHome = useMemo(() => {
     /* A chip matches the same rule as a category listing page (the
        video's category, or one of its tags), so a chip never lands on
@@ -2886,7 +2886,7 @@ export function App() {
     const match = (v: Video) => v.category === becauseCat || v.tags.includes(becauseCat.toLowerCase());
     const inCat = VIDEOS.filter(match).sort((a, b) => b.views - a.views);
     const rest = VIDEOS.filter((v) => !match(v)).sort((a, b) => b.views - a.views);
-    return [...inCat, ...rest].slice(2, 10);
+    return [...inCat, ...rest].slice(2, 11);
   }, [becauseCat, VIDEOS]);
   const becauseTag = current?.tags[0] ?? becauseCat;
   /* "Because you watch" on the video page, diversified the same way
@@ -2941,7 +2941,7 @@ export function App() {
       for (const m of v.models ?? []) s += creatorW.get(m) ?? 0;
       s += Math.log10(v.views + 10) * 0.5 + v.rating / 100;
       return { v, s };
-    }).sort((a, b) => b.s - a.s).slice(0, 5).map(({ v }) => v);
+    }).sort((a, b) => b.s - a.s).slice(0, 6).map(({ v }) => v);
   }, [VIDEOS, likes, saves, history, follows]);
 
   const listingVideos = (l: Listing): Video[] => {
@@ -3869,7 +3869,7 @@ export function App() {
 
               {adminQ.isPending ? (
                 <div className="mt-5 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-                  {Array.from({ length: 6 }, (_, i) => <VideoCardSkeleton key={i} />)}
+                  {Array.from({ length: 12 }, (_, i) => <VideoCardSkeleton key={i} />)}
                 </div>
               ) : list.length === 0 ? (
                 <div className="py-12 text-center">
@@ -3917,7 +3917,7 @@ export function App() {
             <FeedTabs active={(t) => t === "For you"} onSelect={(t) => { if (t === "For you") { goTab("home"); } else { setFeed(t); openListing({ kind: "feed", name: t }); } }} chromeHidden={chromeHidden} extraClass="pt-3" />
             <div className="no-scrollbar -mx-4 flex gap-2.5 overflow-x-auto border-b border-[var(--border)] px-4 py-3">
               {chipNames.map((name) => (
-                <button key={name} type="button" aria-pressed={chip === name} onClick={() => { setChip(name); setLatestCount(5); scrollTopInstant(); }} className={`flex min-h-11 shrink-0 items-center rounded-full px-4 text-[13px] font-semibold transition active:scale-95 ${chip === name ? "bg-white text-black" : "text-zinc-300 hover:text-white"}`}>{name}</button>
+                <button key={name} type="button" aria-pressed={chip === name} onClick={() => { setChip(name); setLatestCount(6); scrollTopInstant(); }} className={`flex min-h-11 shrink-0 items-center rounded-full px-4 text-[13px] font-semibold transition active:scale-95 ${chip === name ? "bg-white text-black" : "text-zinc-300 hover:text-white"}`}>{name}</button>
               ))}
               <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="flex min-h-11 shrink-0 items-center text-[13px] font-bold text-[var(--accent)]">All {CATEGORIES.length}</a>
             </div>
@@ -3931,16 +3931,16 @@ export function App() {
                 moment its data arrives. */}
             {adminQ.isPending && (
               <>
-                <VideoSectionSkeleton title={texts.secTrending} count={5} pt="pt-5" />
-                <VideoSectionSkeleton title={texts.secLatest} count={5} pt="pt-7" />
-                <VideoSectionSkeleton title="Recommended for you" count={5} pt="pt-7" />
+                <VideoSectionSkeleton title={texts.secTrending} count={6} pt="pt-5" />
+                <VideoSectionSkeleton title={texts.secLatest} count={6} pt="pt-7" />
+                <VideoSectionSkeleton title="Recommended for you" count={6} pt="pt-7" />
                 <section aria-label="Popular models (loading)" className="pt-9">
                   <div className="flex items-baseline justify-between">
                     <h2 className="font-display text-lg font-black text-white sm:text-xl">{texts.secModels}</h2>
                     <div className="pv-skeleton h-4 w-14 rounded" aria-hidden="true" />
                   </div>
                   <div className="no-scrollbar -mx-4 mt-4 flex gap-5 overflow-x-auto px-4 pb-1 [scroll-snap-type:x_mandatory] sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-6">
-                    {Array.from({ length: 6 }, (_, i) => <ModelSkeleton key={i} />)}
+                    {Array.from({ length: 12 }, (_, i) => <ModelSkeleton key={i} />)}
                   </div>
                 </section>
                 <section aria-label="Channels (loading)" className="pt-9">
@@ -3949,7 +3949,7 @@ export function App() {
                     <div className="pv-skeleton h-4 w-14 rounded" aria-hidden="true" />
                   </div>
                   <div className="mt-2">
-                    {Array.from({ length: 5 }, (_, i) => <ChannelSkeleton key={i} />)}
+                    {Array.from({ length: 12 }, (_, i) => <ChannelSkeleton key={i} />)}
                   </div>
                 </section>
                 <section aria-label="Because you watch (loading)" className="pt-9">
@@ -3958,10 +3958,10 @@ export function App() {
                     <div className="pv-skeleton h-4 w-14 rounded" aria-hidden="true" />
                   </div>
                   <div className="mx-auto mt-3 grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-                    {Array.from({ length: 5 }, (_, i) => <VideoCardSkeleton key={i} />)}
+                    {Array.from({ length: 9 }, (_, i) => <VideoCardSkeleton key={i} />)}
                   </div>
                 </section>
-                <VideoSectionSkeleton title={texts.secTopRated} count={6} pt="pt-9" />
+                <VideoSectionSkeleton title={texts.secTopRated} count={9} pt="pt-9" />
               </>
             )}
 
@@ -4071,7 +4071,7 @@ export function App() {
                 <a href="/top-rated" onClick={(e) => { e.preventDefault(); setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} className="py-1 text-[13px] text-[var(--dim)]">{btnLabel("seeAll", "See all")}</a>
               </div>
               <div className="mt-3 mx-auto grid w-full max-w-[760px] grid-cols-1 gap-6 lg:max-w-none lg:grid-cols-2 xl:grid-cols-3">
-                {topRated.slice(0, 8).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
+                {topRated.slice(0, 9).map((v) => <VideoCard key={v.id} v={v} onOpen={openVideo} liked={likes.includes(v.id)} onToggleLike={() => toggle.mutate({ kind: "like", itemKey: v.id })} onOpenListing={openListing} />)}
               </div>
             <NextButton label={btnLabel("next", "Next")} href="/top-rated" onClick={() => { setFeed("Top rated"); openListing({ kind: "feed", name: "Top rated" }); }} />
             </section>
