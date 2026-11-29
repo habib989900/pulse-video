@@ -67,9 +67,14 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Ari
    while the catalog downloads, so the page never looks empty or
    "0 videos". A slow sheen moves across them, like the loading
    states on the big video sites. */
-@keyframes pv-shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
-.pv-skeleton { background: linear-gradient(90deg, var(--surface2) 25%, var(--surface) 50%, var(--surface2) 75%); background-size: 800px 100%; animation: pv-shimmer 1.4s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .pv-skeleton { animation: none; } }
+/* Skeleton shimmer: a light band sweeping across the placeholder.
+   The band is a pseudo-element animated with transform (composited),
+   not background-position — the old background-position animation was
+   flagged by PageSpeed as a non-composited animation. */
+@keyframes pv-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.pv-skeleton { position: relative; overflow: hidden; background: var(--surface2); }
+.pv-skeleton::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 25%, var(--surface) 50%, transparent 75%); animation: pv-shimmer 1.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .pv-skeleton::after { animation: none; } }
 /* Staged reveal: after the catalog arrives, home sections fade in one
    after another instead of flashing in all at once. */
 @keyframes pv-reveal { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
