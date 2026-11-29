@@ -3232,11 +3232,15 @@ export function App() {
   }, [viewKey]);
 
   useEffect(() => {
+    /* While a deep-linked route is still loading, leave the title
+       alone: the server already set the correct title for this URL,
+       and overwriting it with "Loading…" lets a crawler snapshot the
+       wrong title. The effect re-runs when routePending clears. */
+    if (routePending) return;
     const brand = texts.siteName || "DESI PORN";
     document.title =
       adminView ? `Admin Panel | ${brand}` :
       legalView ? `${legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : legalView === "about" ? "About" : legalView === "contact" ? "Contact" : "2257 Records"} — ${brand}` :
-      routePending ? `Loading… — ${brand}` :
       notFound ? `Page not found — ${brand}` :
       historyView ? `History | ${brand}` :
       current ? (current.seoTitle || `${current.title} | ${brand}`) :
@@ -3266,6 +3270,14 @@ export function App() {
      views (admin, auth, history, profile, search results, 404 and the
      generated SEO files) are noindexed and carry no canonical. */
   useEffect(() => {
+    /* While a deep-linked route is still loading, do not touch any
+       SEO meta: the server already rendered the correct robots /
+       canonical / OG / JSON-LD for this URL. Overwriting robots to
+       noindex (and removing the canonical) while pending is what got
+       real video pages excluded from Google's index — a crawler can
+       snapshot the page in that window. The effect re-runs when
+       routePending clears (it is in the dep array). */
+    if (routePending) return;
     const brand = texts.siteName || "DESI PORN";
     const setMeta = (attr: string, key: string, content: string | null) => {
       let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
@@ -3292,7 +3304,7 @@ export function App() {
        as the sitemap: a "#" URL is stripped by crawlers and would
        point every page's canonical at the home page. */
     const pageUrl = publicUrl(base, route);
-    const noindex = adminView || historyView || notFound || routePending || !!fileView || tab === "profile" || listing?.kind === "search";
+    const noindex = adminView || historyView || notFound || !!fileView || tab === "profile" || listing?.kind === "search";
 
     let desc = seo.metaDescription;
     if (current) {
