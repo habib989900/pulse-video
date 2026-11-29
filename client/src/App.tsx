@@ -1363,6 +1363,15 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
      — a resolution the source does not publish never appears. */
   const streams = isGatedIframe ? (fileQ.data?.streams ?? []) : [];
   const multiStream = streams.length > 1;
+  /* CLS: the quality pills under the player appear only once the
+     resolve pins a native stream — the grid below would jump down
+     when they arrive. pillsSlot is true while a native attempt is
+     in flight or has produced several streams, so the row's space
+     is reserved from the first paint (an invisible skeleton in the
+     same layout) and the real pills fill the exact space. It goes
+     away only once the resolve is known to have 0–1 streams, or
+     the player has given up to the embed fallback. */
+  const pillsSlot = isGatedIframe && !fileFailed && (resolving || streams.length > 1);
   const activeLabel = pinned?.label ?? null;
   /* With hls.js driving the element, the .m3u8 URL must NOT sit in
      the src attribute (the browser would fail it as a media file) —
@@ -1803,13 +1812,31 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
         )}
         {showPreroll && prerollAd && <PrerollAd ad={prerollAd} onDone={skipPreroll} />}
       </div>
-      {nativeSrc && multiStream && (
+      {pillsSlot && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-[var(--dim)]" role="group" aria-label="Playback quality">
-          <span>Quality:</span>
-          {streams.map((s) => (
-            <button key={s.label} type="button" aria-pressed={activeLabel === s.label} onClick={() => setSelLabel(s.label)} className={`rounded-full px-3.5 py-1.5 font-bold transition active:scale-95 ${activeLabel === s.label ? "bg-[var(--accent)] text-white" : "bg-[var(--surface2)] text-[var(--text)]"}`}>{s.label}</button>
-          ))}
-          <span>Every resolution this video's source offers. Switching keeps your place.</span>
+          {nativeSrc && multiStream ? (
+            <>
+              <span>Quality:</span>
+              {streams.map((s) => (
+                <button key={s.label} type="button" aria-pressed={activeLabel === s.label} onClick={() => setSelLabel(s.label)} className={`rounded-full px-3.5 py-1.5 font-bold transition active:scale-95 ${activeLabel === s.label ? "bg-[var(--accent)] text-white" : "bg-[var(--surface2)] text-[var(--text)]"}`}>{s.label}</button>
+              ))}
+              <span>Every resolution this video's source offers. Switching keeps your place.</span>
+            </>
+          ) : (
+            /* Skeleton in the exact pills layout (same labels once the
+               streams are known, else the usual 480p/720p/4K): it
+               reserves the row's height while the resolve runs, so
+               the real pills fill the same space and the grid below
+               does not move. Invisible + aria-hidden, so it is
+               never seen or read out. */
+            <>
+              <span aria-hidden="true" className="invisible">Quality:</span>
+              {(streams.length > 1 ? streams.map((s) => s.label) : ["480p", "720p", "4K"]).map((label) => (
+                <span key={label} aria-hidden="true" className="invisible inline-block rounded-full bg-[var(--surface2)] px-3.5 py-1.5 font-bold">{label}</span>
+              ))}
+              <span aria-hidden="true" className="invisible">Every resolution this video's source offers. Switching keeps your place.</span>
+            </>
+          )}
         </div>
       )}
       {/* No note under the iframe fallback (owner's rule, 2026-11-28):
@@ -3617,10 +3644,20 @@ export function App() {
 
         {/* ===== ROUTE LOADING (direct deep link, admin catalog still arriving) ===== */}
         {routePending && !notFound && (
-          <section className="text-center" aria-label="Loading page">
+          <section className={videoId ? "pt-4 text-center" : "text-center"} aria-label="Loading page">
             {/* CLS: reserve the exact 16:9 player box (same -mx-4/mt-3
                 geometry as the player) so the title, tags and lists
-                below do not jump down when the video mounts. */}
+                below do not jump down when the video mounts. On a
+                video deep link, also reserve the breadcrumb + WATCH
+                MORE rows above the player (same pt-4 section padding
+                as the real video page) so the player box sits at the
+                same height it will have once the video mounts. */}
+            {videoId && (
+              <>
+                <div className="h-8" aria-hidden="true" />
+                <div className="h-10 rounded-xl bg-[var(--surface)]" aria-hidden="true" />
+              </>
+            )}
             <div className="-mx-4 mt-3 aspect-video bg-[var(--surface)] sm:mx-0 sm:rounded-xl" aria-hidden="true" />
             <span className="mx-auto mt-8 flex items-center justify-center" role="status" aria-label="Loading">
               <svg className="pv-spinner" width="44" height="44" viewBox="0 0 50 50" fill="none" aria-hidden="true">
@@ -3814,7 +3851,11 @@ export function App() {
             {current.creator && (
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
               <a  href={routeForListing({ kind: "creator", name: current.creator })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: current.creator }); }} className="flex items-center gap-2.5 transition active:scale-[0.97]" aria-label={`More videos by ${current.creator}`}>
-                {(() => { const c = libraryCreators.get(current.creator); return c ? <Avatar size={40} photo={c.photo} /> : null; })()}
+                {/* CLS: the Avatar is always rendered (logo tile until
+                    the creator photo arrives) so the row stays 40px
+                    tall — it used to appear only once libraryQ
+                    resolved, pushing the tags down. */}
+                {(() => { const c = libraryCreators.get(current.creator); return <Avatar size={40} photo={c?.photo ?? null} />; })()}
                 <span className="text-left"><span className="block text-sm font-bold text-white">{current.creator}</span><span className="block text-xs text-[var(--dim)]">Model</span></span>
               </a>
             </div>
@@ -3827,9 +3868,16 @@ export function App() {
                   <a key={t}  href={routeForListing({ kind: "tag", name: t })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "tag", name: t }); }} className="py-0.5 font-medium capitalize text-zinc-300 transition hover:text-[var(--accent)]">{t}</a>
                 ))}
               </div>
-              {(tagsOverflow || tagsOpen) && (
-                <button type="button" onClick={() => setTagsOpen(!tagsOpen)} aria-expanded={tagsOpen} className="mt-1 py-1 text-sm font-semibold text-[var(--accent)] transition active:scale-95">{tagsOpen ? "See less" : "See more"}</button>
-              )}
+              {/* CLS: the See more button appears only after the
+                  overflow is measured (a frame after mount) — the
+                  description and comments below would jump down.
+                  Its space (mt-1 + one 28px line) is always reserved,
+                  so the button fills the exact space when it appears. */}
+              <div className="mt-1 h-7">
+                {(tagsOverflow || tagsOpen) && (
+                  <button type="button" onClick={() => setTagsOpen(!tagsOpen)} aria-expanded={tagsOpen} className="py-1 text-sm font-semibold text-[var(--accent)] transition active:scale-95">{tagsOpen ? "See less" : "See more"}</button>
+                )}
+              </div>
             </div>
 
             <div className="mt-5">
