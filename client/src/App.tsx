@@ -2113,8 +2113,20 @@ export function App() {
   const [current, setCurrent] = useState<Video | null>(null);
   /* Direct /video/<id> load: the id comes from the URL before any card
      was clicked, so videoQ (below) fetches it and current is set from
-     the response. */
-  const [videoId, setVideoId] = useState<string | null>(null);
+     the response. Read it from the URL up front (clean path, or the
+     legacy #/video/<id> hash): the loading state's breadcrumb +
+     WATCH MORE placeholders are gated on videoId, so starting null
+     would pop them in when applyRoute sets it and push the player
+     box down ~88px. applyRoute re-sets the same id; the fetch also
+     starts a frame earlier. */
+  const [videoId, setVideoId] = useState<string | null>(() => {
+    const raw = window.location.pathname.replace(/^\//, "");
+    const [head = "", ...rest] = raw.split("/");
+    if (head === "video" && rest.join("/")) return decodeURIComponent(rest.join("/"));
+    const legacy = window.location.hash.replace(/^#\/?/, "");
+    const m = legacy.match(/^video\/([^?]+)/);
+    return m && m[1] ? decodeURIComponent(m[1]) : null;
+  });
   /* First home reveal only: once the staggered pv-reveal has played
      through, later returns to home render the sections plain. */
   const [hasRevealed, setHasRevealed] = useState(false);
@@ -2181,7 +2193,20 @@ export function App() {
      While it is still loading the page shows a spinner instead of a
      404 — the old behaviour flashed "Page not found" for ~15–20 s on
      cold starts before the re-resolve landed. */
-  const [routePending, setRoutePending] = useState(false);
+  /* CLS: a deep link's first paint used to render the home page (tab
+     starts "home", routePending false) until the mount effect ran
+     applyRoute — the home skeletons flashed, then the loading state
+     pushed them down (desktop video CLS 0.449, all from the
+     "Trending now (loading)" skeleton). Start pending when the URL
+     is not the home path, so the first paint already shows the
+     route-loading state. A legacy hash deep link (#/video/<id> …)
+     counts too: the path is "/" but the hash names a real route. */
+  const [routePending, setRoutePending] = useState(() => {
+    const raw = window.location.pathname.replace(/^\//, "");
+    if (raw.split("/")[0]) return true;
+    const legacy = window.location.hash.replace(/^#\/?/, "");
+    return /^(video|categories|models|channels|tags?|creators|profile|history|most-popular|top-rated|latest-updates|longest|recommended|search|terms|privacy|dmca|2257|about|contact|panel|login|signup|membership|files)(\/|$|\?)/.test(legacy);
+  });
   const [historyView, setHistoryView] = useState(false);
   const [adminView, setAdminView] = useState(false);
   const [legalView, setLegalView] = useState<"terms" | "privacy" | "dmca" | "2257" | "about" | "contact" | null>(null);
@@ -2879,7 +2904,11 @@ export function App() {
      #/panel hash (handled in applyRoute below) merely restores a panel
      whose token this browser already holds — the route alone opens
      nothing and changes nothing. */
-  const showAdmin = () => { setAdminView(true); setNotFound(false); setHistoryView(false); setCurrent(null); currentIdRef.current = null; setListing(null); listingRef.current = null; setAdminMountKey((k) => k + 1); };
+  /* The panel route is determined (not pending) once the token is
+     verified — clear routePending here, or a /panel deep link would
+     leave the route-loading state over the panel (routePending starts
+     true for any non-home path) and hold the title/SEO effects. */
+  const showAdmin = () => { setAdminView(true); setNotFound(false); setRoutePending(false); setHistoryView(false); setCurrent(null); currentIdRef.current = null; setListing(null); listingRef.current = null; setAdminMountKey((k) => k + 1); };
   const goAdmin = () => {
     showAdmin();
     /* Push the clean /panel URL without routing synchronously: the
@@ -4178,7 +4207,12 @@ export function App() {
         })()}
 
         {/* ===== HOME ===== */}
-        {!notFound && !historyView && !current && !listing && !fileView && !legalView && tab === "home" && (
+        {/* !routePending: while the route is still being determined
+            (a deep link's first paint / loading window) the home
+            content must not render — it used to flash, then get
+            pushed down by the loading state and unmount when the
+            real route arrived (desktop video CLS 0.449). */}
+        {!notFound && !historyView && !current && !listing && !fileView && !legalView && !routePending && tab === "home" && (
           <>
             <h1 className="font-display pt-5 text-xl font-black leading-tight text-white sm:text-2xl">{texts.homeH1}</h1>
             <FeedTabs active={(t) => t === "For you"} onSelect={(t) => { if (t === "For you") { goTab("home"); } else { setFeed(t); openListing({ kind: "feed", name: t }); } }} chromeHidden={chromeHidden} extraClass="pt-3" />
@@ -4702,7 +4736,15 @@ export function App() {
           the tab bar on mobile (bottom-24, same as the notice toast)
           and at the very bottom on desktop, where there is no tab bar;
           the choice still persists. */}
-      {!cookieChoice && (
+      {/* !siteQ.isPending: the banner text comes from siteQ (admin
+          texts). While siteQ is pending, texts is the DEFAULT_TEXTS
+          fallback, whose cookie text is shorter than the live admin
+          text — the banner rendered short, then grew when siteQ
+          landed, and its top edge (anchored at bottom-24) moved
+          (mobile CLS 0.08). Wait until siteQ settles so the banner
+          appears once with its final text; it is fixed and new, so
+          appearing late moves nothing. */}
+      {!cookieChoice && !siteQ.isPending && (
         <div className="fixed inset-x-0 bottom-24 z-[60] mx-auto w-full max-w-6xl px-4 md:bottom-0">
           <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl sm:flex-row sm:items-center" role="region" aria-label="Cookie notice">
             <p className="flex-1 text-sm leading-relaxed text-zinc-200">{texts.cookieText} <a  href="/privacy"  onClick={(e) => { e.preventDefault(); openLegal("privacy"); }} className="font-semibold text-[var(--accent)]">Privacy</a></p>
