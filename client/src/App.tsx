@@ -1092,8 +1092,11 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
      the <video> element actually fires 'playing' (a pinned stream
      can be dead — fpvcdn 403 "Wrong IP" — so pinning alone must not
      clear it), on video change/unmount, and when the retry loop
-     itself gives up. */
-  const NATIVE_GIVEUP_MS = 20000;
+     itself gives up. 2026-11-30: the owner asked for 5s instead of
+     20s, so a dead stream reaches the embed much sooner; a slow but
+     working resolve can also be cut off at 5s — the embed still
+     plays, so nothing is lost. */
+  const NATIVE_GIVEUP_MS = 5000;
   const giveupTimer = useRef<number | undefined>(undefined);
   /* Skippable pre-roll ad (admin Ads config): shown once per video,
      covering the player box, before the viewer can start playback.
