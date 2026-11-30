@@ -1087,15 +1087,19 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
      (the resolve query retries twice at a 9s deadline), so without a
      cap the three-dot loader can spin for minutes before the embed
      appears (Preview test: >180s, no fallback). If the video is not
-     PLAYING within NATIVE_GIVEUP_MS of opening the page, show the
-     source's embed player — the video still plays. Cleared only when
+     PLAYING within NATIVE_GIVEUP_MS of the viewer tapping play, show
+     the source's embed player — the video still plays. Cleared only when
      the <video> element actually fires 'playing' (a pinned stream
      can be dead — fpvcdn 403 "Wrong IP" — so pinning alone must not
      clear it), on video change/unmount, and when the retry loop
      itself gives up. 2026-11-30: the owner asked for 5s instead of
      20s, so a dead stream reaches the embed much sooner; a slow but
      working resolve can also be cut off at 5s — the embed still
-     plays, so nothing is lost. */
+     plays, so nothing is lost. 2026-11-30 (later): the timer now
+     arms on the first play attempt, not on page open — arming on
+     open showed the embed 5s after load even when the viewer had
+     not tapped play, revealing the embed although the direct link
+     was fine. */
   const NATIVE_GIVEUP_MS = 5000;
   const giveupTimer = useRef<number | undefined>(undefined);
   /* Skippable pre-roll ad (admin Ads config): shown once per video,
@@ -1184,14 +1188,6 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setPinned(null); setRetryNonce(0); setRetries(0); resumeRef.current = null;
     autoCyclesRef.current = 0; setAutoRetrying(false); window.clearTimeout(autoRetryTimer.current);
     window.clearTimeout(giveupTimer.current);
-    if (isGatedIframe) {
-      giveupTimer.current = window.setTimeout(() => {
-        /* Still no native stream after NATIVE_GIVEUP_MS — stop
-           retrying and show the source's embed player. */
-        setAutoRetrying(false);
-        setFileFailed(true);
-      }, NATIVE_GIVEUP_MS);
-    }
     hlsNetRetries.current = 0;
     triedLabelsRef.current = new Set();
     freshAdoptRef.current = { armed: false, dataAt: 0 };
@@ -1205,6 +1201,27 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setBuffered([]); setSeekHover(null);
     return () => { window.clearTimeout(autoRetryTimer.current); window.clearTimeout(giveupTimer.current); };
   }, [v.id]);
+  /* Give-up only after the viewer asks to play (2026-11-30): arming
+     the timer on page open switched to the embed 5s after load even
+     when the viewer had not tapped play yet — so the viewer saw the
+     source's player although the direct link was fine, and could tell
+     the video is an embed. Now the clock starts on the first play
+     attempt; if the direct stream is not PLAYING within
+     NATIVE_GIVEUP_MS of that tap, show the embed. Cleared by the
+     <video> onPlaying handler; a pause/resume does not re-arm it
+     (the 20s stall watchdog covers a stall mid-play). */
+  useEffect(() => {
+    if (!started || !isGatedIframe || fileFailed) return;
+    window.clearTimeout(giveupTimer.current);
+    giveupTimer.current = window.setTimeout(() => {
+      /* Still no native stream after NATIVE_GIVEUP_MS of trying to
+         play — stop retrying and show the source's embed player. */
+      setAutoRetrying(false);
+      setFileFailed(true);
+    }, NATIVE_GIVEUP_MS);
+    return () => window.clearTimeout(giveupTimer.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [started]);
   useEffect(() => {
     const el = videoRef.current;
     if (el) { el.volume = volume / 100; el.muted = muted; }
