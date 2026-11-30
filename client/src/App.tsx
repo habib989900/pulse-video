@@ -252,8 +252,8 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview, alt }: { v
   }, [v.id, v.thumbnailUrl]);
   /* .xxx-style hover preview: for freepornvideos.xxx videos the source
      publishes a short preview clip; hovering the card plays it muted
-     over the thumbnail. Other hosts have no preview clip. A touch
-     long-press (VideoCard) forces the same clip via forcePreview. */
+     over the thumbnail. Other hosts have no preview clip. A touch on
+     the card (VideoCard) starts the same clip via forcePreview. */
   const [hovered, setHovered] = useState(false);
   const preview = previewUrlFor(v);
   return (
@@ -289,6 +289,11 @@ export function Thumb({ v, rank, wide, badge, priority, forcePreview, alt }: { v
    the viewer lingers on warms its resolve so opening the video
    starts playback instead of waiting on the server round-trip. */
 const prefetchedResolveIds = new Set<string>();
+/* Only one card previews at a time: touching a card stops the preview
+   on any other card first. The stored function just sets that card's
+   pressPreview to false, so calling a stale one (after it stopped or
+   unmounted) is harmless. */
+let stopActivePreview: (() => void) | null = null;
 /* Skeleton placeholders for the first load: the same shapes as the
    real cards, so the page looks like the site from the first paint
    instead of flashing empty sections and "0 videos". */
@@ -384,26 +389,42 @@ function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, on
   const models = [...new Set([v.creator, ...v.models].filter(Boolean))];
   const channel = v.channel;
   const wideCls = wide ? "w-[84vw] max-w-[460px] sm:w-[430px]" : "";
-  /* Touch preview: press-and-hold the thumbnail plays the preview clip
-     (the same clip as the desktop hover preview); a quick tap still
-     opens the video. The click that follows a long press is swallowed
-     so holding never opens the video by accident, and a finger that
-     slides (scrolling the list) cancels the timer. Only .xxx videos
-     have a preview clip, so other cards skip the timer entirely. */
+  /* Touch preview: the moment a finger touches the thumbnail the
+     preview clip starts (the same clip as the desktop hover preview)
+     and it keeps playing (looping) after the finger lifts, until the
+     viewer scrolls the list, touches another card, or taps the card
+     to open the video. A quick tap still opens the video; the click
+     that follows a hold (>= 300 ms) is swallowed so lifting the
+     finger never opens the video by accident, and a finger that
+     slides (scrolling the list) stops the preview. Only .xxx videos
+     have a preview clip, so other cards skip this entirely. */
   const hasPreview = !!previewUrlFor(v);
   const [pressPreview, setPressPreview] = useState(false);
-  const pressTimer = useRef<number | null>(null);
   const longPressed = useRef(false);
-  const pressStart = useRef<{ x: number; y: number } | null>(null);
+  const pressStart = useRef<{ x: number; y: number; t: number } | null>(null);
+  const stopPreview = () => { setPressPreview(false); };
   const startPress = (e: React.TouchEvent) => {
     if (!hasPreview) return;
     const t = e.touches[0]; if (!t) return;
-    pressStart.current = { x: t.clientX, y: t.clientY };
+    pressStart.current = { x: t.clientX, y: t.clientY, t: Date.now() };
     longPressed.current = false;
-    if (pressTimer.current) window.clearTimeout(pressTimer.current);
-    pressTimer.current = window.setTimeout(() => { longPressed.current = true; setPressPreview(true); }, 450);
+    /* The preview starts the moment the finger lands — no hold delay —
+       and it keeps playing after the finger lifts. Starting it here
+       stops the preview on any other card first. */
+    if (stopActivePreview) stopActivePreview();
+    stopActivePreview = stopPreview;
+    setPressPreview(true);
   };
-  const cancelPress = () => { if (pressTimer.current) { window.clearTimeout(pressTimer.current); pressTimer.current = null; } setPressPreview(false); };
+  const endPress = () => {
+    const p = pressStart.current; if (!p) return;
+    /* A hold is a preview, not a tap: the click that follows is
+       swallowed. A quick tap opens the video as before; the preview
+       keeps playing either way — a tap navigates away, a hold leaves
+       it looping on the card. */
+    if (Date.now() - p.t >= 300) longPressed.current = true;
+    pressStart.current = null;
+  };
+  const cancelPress = () => { setPressPreview(false); pressStart.current = null; };
   const movePress = (e: React.TouchEvent) => {
     const p = pressStart.current; if (!p) return;
     const t = e.touches[0]; if (!t) return;
@@ -412,7 +433,7 @@ function VideoCard({ v, onOpen, wide, rank, badge, hideMeta, priority, liked, on
   return (
     <div ref={cardRef} className="group w-full text-left">
       <div className="relative">
-        <a href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); if (longPressed.current) { longPressed.current = false; return; } onOpen(v); }} onTouchStart={startPress} onTouchMove={movePress} onTouchEnd={cancelPress} onTouchCancel={cancelPress} onContextMenu={(e) => e.preventDefault()} className="block w-full select-none text-left transition duration-150 active:scale-[0.97] active:opacity-75" aria-label={`Watch: ${v.title}`}>
+        <a href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); if (longPressed.current) { longPressed.current = false; return; } onOpen(v); }} onTouchStart={startPress} onTouchMove={movePress} onTouchEnd={endPress} onTouchCancel={cancelPress} onContextMenu={(e) => e.preventDefault()} className="block w-full select-none text-left transition duration-150 active:scale-[0.97] active:opacity-75" aria-label={`Watch: ${v.title}`}>
           <Thumb v={v} rank={rank} wide={wide} badge={cardBadge} priority={priority} forcePreview={pressPreview} />
         </a>
         {onToggleLike && (
@@ -1102,6 +1123,16 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
      was fine. */
   const NATIVE_GIVEUP_MS = 5000;
   const giveupTimer = useRef<number | undefined>(undefined);
+  /* Safety net for a resolve that never produces a stream (2026-11-30):
+     while no native stream exists there is no play button and no video
+     element to tap, so the play-attempt timer can never arm and the
+     viewer would sit on "Wait loading.." forever. If there is still no
+     <video> element NO_STREAM_GIVEUP_MS after opening the page, show
+     the embed. The callback checks videoRef at fire time — if a stream
+     is ready by then (element mounted) it does nothing, so a viewer
+     who simply has not tapped play yet never sees the embed. */
+  const NO_STREAM_GIVEUP_MS = 15000;
+  const noStreamTimer = useRef<number | undefined>(undefined);
   /* Skippable pre-roll ad (admin Ads config): shown once per video,
      covering the player box, before the viewer can start playback.
      While it shows, the video underneath stays paused and the iframe
@@ -1188,6 +1219,18 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setPinned(null); setRetryNonce(0); setRetries(0); resumeRef.current = null;
     autoCyclesRef.current = 0; setAutoRetrying(false); window.clearTimeout(autoRetryTimer.current);
     window.clearTimeout(giveupTimer.current);
+    window.clearTimeout(noStreamTimer.current);
+    if (isGatedIframe) {
+      noStreamTimer.current = window.setTimeout(() => {
+        /* No playable stream after NO_STREAM_GIVEUP_MS and no <video>
+           element to tap — show the source's embed player instead of
+           spinning forever. If a stream is ready by now the element
+           exists and this does nothing. */
+        if (videoRef.current) return;
+        setAutoRetrying(false);
+        setFileFailed(true);
+      }, NO_STREAM_GIVEUP_MS);
+    }
     hlsNetRetries.current = 0;
     triedLabelsRef.current = new Set();
     freshAdoptRef.current = { armed: false, dataAt: 0 };
@@ -1199,7 +1242,7 @@ function EmbedPlayer({ v, preroll, pauseBanner }: { v: Video; preroll?: AdCreati
     setStarted(false); setWaiting(true); setQMenuOpen(false);
     setSpeed(1); setSpeedMenuOpen(false); setPipActive(false); setTheater(false);
     setBuffered([]); setSeekHover(null);
-    return () => { window.clearTimeout(autoRetryTimer.current); window.clearTimeout(giveupTimer.current); };
+    return () => { window.clearTimeout(autoRetryTimer.current); window.clearTimeout(giveupTimer.current); window.clearTimeout(noStreamTimer.current); };
   }, [v.id]);
   /* Give-up only after the viewer asks to play (2026-11-30): arming
      the timer on page open switched to the embed 5s after load even
@@ -1880,7 +1923,7 @@ function LogoText({ text, size = 19 }: { text: string; size?: number }) {
   );
 }
 
-function Avatar({ size = 112, photo }: { size?: number; photo?: string | null }) {
+function Avatar({ size = 112, photo, alt }: { size?: number; photo?: string | null; alt?: string }) {
   const [photoFailed, setPhotoFailed] = useState(false);
   /* A new photo URL resets the failure flag, so a tile never gets
      stuck on the logo after its photo is replaced. */
@@ -1893,7 +1936,7 @@ function Avatar({ size = 112, photo }: { size?: number; photo?: string | null })
      network: no image is requested, retried or 404'd. Large tiles
      get the full DESI♥PORN wordmark; small chips get just the heart
      mark, which stays legible at that size. */
-  if (photo && !photoFailed) return <img src={photo} alt="" loading="lazy" onError={() => setPhotoFailed(true)} className="shrink-0 rounded-[12px] object-cover ring-1 ring-white/15" style={{ width: `min(${size}px, 40vw)`, height: `min(${size}px, 40vw)` }} aria-hidden="true" />;
+  if (photo && !photoFailed) return <img src={photo} alt={alt ?? ""} loading="lazy" onError={() => setPhotoFailed(true)} className="shrink-0 rounded-[12px] object-cover ring-1 ring-white/15" style={{ width: `min(${size}px, 40vw)`, height: `min(${size}px, 40vw)` }} />;
   const tile = `min(${size}px, 40vw)`;
   if (size >= 100) {
     const fs = Math.min(22, Math.max(10, Math.round(size * 0.09)));
@@ -3656,7 +3699,7 @@ export function App() {
                     <p className="px-4 pb-1 pt-1 text-[11px] font-black uppercase tracking-wider text-[var(--dim)]">Videos</p>
                     {suggestions.videos.map((v) => (
                       <a key={v.id} href={routeForVideo(v)} onClick={(e) => { e.preventDefault(); setSuggOpen(false); setQuery(""); openVideo(v); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
-                        {cardThumbUrl(v.thumbnailUrl) ? <img src={cardThumbUrl(v.thumbnailUrl) ?? undefined} alt="" className="h-10 w-14 shrink-0 rounded-lg object-cover" loading="lazy" /> : <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg bg-[var(--surface2)] text-[10px] font-black text-white">PULSE</span>}
+                        {cardThumbUrl(v.thumbnailUrl) ? <img src={cardThumbUrl(v.thumbnailUrl) ?? undefined} alt={v.title} className="h-10 w-14 shrink-0 rounded-lg object-cover" loading="lazy" /> : <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg bg-[var(--surface2)] text-[10px] font-black text-white">PULSE</span>}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold text-white">{v.title}</span>
                           <span className="block text-xs text-[var(--dim)]">{fmtViews(v.views)} views · {fmtDur(v.durationSec)}</span>
@@ -3670,7 +3713,7 @@ export function App() {
                     <p className="px-4 pb-1 pt-2 text-[11px] font-black uppercase tracking-wider text-[var(--dim)]">Models</p>
                     {suggestions.models.map((c) => (
                       <a key={c.name} href={routeForListing({ kind: "creator", name: c.name })} onClick={(e) => { e.preventDefault(); setSuggOpen(false); setQuery(""); openListing({ kind: "creator", name: c.name }); }} className="flex w-full items-center gap-3 px-4 py-2 text-left transition active:bg-[var(--surface2)]">
-                        <Avatar size={32} photo={c.photo} />
+                        <Avatar size={32} photo={c.photo} alt={c.name} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold text-white">{c.name}</span>
                           <span className="block text-xs text-[var(--dim)]">{c.videos} videos</span>
@@ -3911,7 +3954,7 @@ export function App() {
                     the creator photo arrives) so the row stays 40px
                     tall — it used to appear only once libraryQ
                     resolved, pushing the tags down. */}
-                {(() => { const c = libraryCreators.get(current.creator); return <Avatar size={40} photo={c?.photo ?? null} />; })()}
+                {(() => { const c = libraryCreators.get(current.creator); return <Avatar size={40} photo={c?.photo ?? null} alt={current.creator} />; })()}
                 <span className="text-left"><span className="block text-sm font-bold text-white">{current.creator}</span><span className="block text-xs text-[var(--dim)]">Model</span></span>
               </a>
             </div>
@@ -4152,7 +4195,7 @@ export function App() {
               {listing.kind === "creator" && creatorInfo && (
                 <div className="mt-4">
                   <div className="flex flex-wrap items-center gap-4">
-                    <Avatar size={160} photo={creatorInfo.photo} />
+                    <Avatar size={160} photo={creatorInfo.photo} alt={creatorInfo.name} />
                     <div>
                       <p className="text-[13px] text-[var(--dim)]">{creatorInfo.videos} videos · {creatorInfo.followers} followers</p>
                     </div>
@@ -4358,7 +4401,7 @@ export function App() {
               <div className="no-scrollbar -mx-4 mt-4 flex gap-5 overflow-x-auto px-4 pb-1 [scroll-snap-type:x_mandatory] sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-6">
                 {homeModels.map((c) => (
                   <div key={c.name} className="flex w-[160px] shrink-0 snap-start flex-col items-center text-center sm:w-auto">
-                    <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar size={160} photo={c.photo} /></a>
+                    <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar size={160} photo={c.photo} alt={c.name} /></a>
                     <span className="mt-2 line-clamp-1 max-w-full text-sm font-bold text-white">{c.name}</span>
                     <span className="text-xs text-[var(--dim)]">{c.videos} videos</span>
                   </div>
@@ -4572,7 +4615,7 @@ export function App() {
             <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4">
               {modelSlice.map((c) => (
                 <div key={c.name} className="flex flex-col items-center text-center">
-                  <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar size={200} photo={c.photo} /></a>
+                  <a  href={routeForListing({ kind: "creator", name: c.name })} aria-label={`Videos by ${c.name}`}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name: c.name }); }} className="transition active:scale-95"><Avatar size={200} photo={c.photo} alt={c.name} /></a>
                   <span className="mt-2.5 text-sm font-bold text-white">{c.name}</span>
                   <span className="text-xs text-[var(--dim)]">{c.videos} videos</span>
                 </div>
@@ -4614,7 +4657,7 @@ export function App() {
               {follows.length === 0 ? <p className="mt-2 text-[var(--dim)]">No followed models.</p> : (
                 <div className="mt-3 flex flex-wrap gap-4">
                   {follows.map((name) => { const c = libraryCreators.get(name); return c ? (
-                    <a key={name}  href={routeForListing({ kind: "creator", name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name }); }} className="flex flex-col items-center gap-1.5 transition active:scale-95"><Avatar size={64} photo={c.photo} /><span className="max-w-[90px] text-center text-sm font-semibold text-white">{name}</span></a>
+                    <a key={name}  href={routeForListing({ kind: "creator", name })}  onClick={(e) => { e.preventDefault(); openListing({ kind: "creator", name }); }} className="flex flex-col items-center gap-1.5 transition active:scale-95"><Avatar size={64} photo={c.photo} alt={name} /><span className="max-w-[90px] text-center text-sm font-semibold text-white">{name}</span></a>
                   ) : null; })}
                 </div>
               )}
