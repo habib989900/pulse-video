@@ -107,6 +107,13 @@ export interface FullVideo extends CardVideo {
   seoDescription: string | null;
   seoTitle: string | null;
   tags: string[];
+  /* Generated SEO (server-computed in the video view): title /
+     description / keywords from the video's most popular tag +
+     category + model. Optional: a stale edge-cached video view
+     predates them, and the client falls back to the raw title. */
+  genTitle?: string;
+  genDescription?: string;
+  genKeywords?: string;
 }
 
 export interface CreatorRow {

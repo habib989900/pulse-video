@@ -17,7 +17,10 @@ import type { VercelRequest } from "@vercel/node";
 import {
   buildEffective,
   buildRobotsTxt,
+  buildVideoSeo,
   cleanDesc,
+  explicitSeoDescription,
+  explicitSeoTitle,
   isVideoFileUrl,
   isoDateTimeFromDays,
   isoDuration,
@@ -70,15 +73,26 @@ export function renderRobotsTxt(base: string): string {
 export interface VideoPageMeta {
   title: string;
   description: string;
+  /* Per-video keywords (from the video's tags); "" on non-video
+     pages, where the shell's site-wide keywords tag is left alone. */
+  keywords: string;
   ogImage: string | null;
   canonical: string;
   brand: string;
   jsonLd: Record<string, unknown>;
 }
 
-export function buildVideoPageMeta(base: string, v: Video, brand: string): VideoPageMeta {
-  const title = `${v.seoTitle || v.title} | ${brand}`;
-  const rawDesc = cleanDesc(v.seoDescription) || cleanDesc(v.description) || `Watch ${v.title} — streaming in HD on ${brand}.`;
+export function buildVideoPageMeta(base: string, v: Video, brand: string, tagCounts: { name: string; count: number }[]): VideoPageMeta {
+  /* Generated SEO (2026-11-30): the title/description come from the
+     video's most popular tag + category + model, not the raw title /
+     description. An explicit per-video seoTitle/seoDescription still
+     wins — but only when it differs from the title/description (the
+     import's verbatim copies do not count). The JSON-LD carries the
+     same title/description the page shows — never the raw
+     v.title/v.description. */
+  const gen = buildVideoSeo(v, tagCounts, brand);
+  const title = explicitSeoTitle(v) || gen.title;
+  const rawDesc = explicitSeoDescription(v) || gen.description;
   const description = rawDesc.replace(/\s+/g, " ").trim().slice(0, 160);
   const ogImage = v.thumbnailUrl && !isVideoFileUrl(v.thumbnailUrl) ? v.thumbnailUrl : `${base}og-image.png`;
   const canonical = publicUrl(base, `/video/${v.id}`);
@@ -86,8 +100,8 @@ export function buildVideoPageMeta(base: string, v: Video, brand: string): Video
   const jsonLd: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "VideoObject",
-    name: v.title,
-    description: rawDesc.replace(/\s+/g, " ").trim().slice(0, 2048),
+    name: title,
+    description,
     url: canonical,
     ...(v.thumbnailUrl && !isVideoFileUrl(v.thumbnailUrl) ? { thumbnailUrl: [v.thumbnailUrl] } : {}),
     ...(v.hasDate ? { uploadDate: isoDateTimeFromDays(v.days) } : {}),
@@ -102,7 +116,7 @@ export function buildVideoPageMeta(base: string, v: Video, brand: string): Video
     isFamilyFriendly: false,
     genre: v.category,
   };
-  return { title, description, ogImage, canonical, brand, jsonLd };
+  return { title, description, keywords: gen.keywords, ogImage, canonical, brand, jsonLd };
 }
 
 
@@ -153,6 +167,8 @@ export function buildRoutePageMeta(
   const mk = (title: string, description: string, canonical: string, list: Video[], crumb: { name: string; item: string }[]): VideoPageMeta => ({
     title: `${title} | ${brand}`,
     description: cap(clean(description)),
+    /* Route pages keep the shell's site-wide keywords tag. */
+    keywords: "",
     ogImage,
     canonical,
     brand,
@@ -215,11 +231,12 @@ export function buildRoutePageMeta(
 }
 
 /** The effective video (if any) for a video page, plus the site brand
-    from the saved admin texts. Null when the id is not a video — and
+    from the saved admin texts and the catalog tag counts (for the
+    generated video SEO). Null when the id is not a video — and
     null when the effective catalog cannot be loaded at all (same as
     today's payload-read failure path); a stale cached catalog still
     serves the video instead of a false 404. */
-export async function getVideoForPage(videoId: string): Promise<{ video: Video; brand: string } | null> {
+export async function getVideoForPage(videoId: string): Promise<{ video: Video; brand: string; tags: { name: string; count: number }[] } | null> {
   let eff: Awaited<ReturnType<typeof getEffective>>;
   let admin: Awaited<ReturnType<typeof getEffectiveAdmin>>;
   try {
@@ -231,7 +248,7 @@ export async function getVideoForPage(videoId: string): Promise<{ video: Video; 
   }
   const video = eff.videos.find((v) => v.id === videoId);
   if (!video) return null;
-  return { video, brand: admin.texts.siteName || "DESI PORN" };
+  return { video, brand: admin.texts.siteName || "DESI PORN", tags: eff.tags };
 }
 
 const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -251,6 +268,14 @@ export function injectVideoMeta(indexHtml: string, meta: VideoPageMeta): string 
     /<meta name="description" content="[^"]*" \/>/,
     `<meta name="description" content="${escAttr(meta.description)}" />`,
   );
+  /* Per-video keywords (from the video's tags). Non-video pages
+     pass "" and keep the shell's site-wide keywords tag. */
+  if (meta.keywords) {
+    replaceOrInsert(
+      /<meta name="keywords" content="[^"]*" \/>/,
+      `<meta name="keywords" content="${escAttr(meta.keywords)}" />`,
+    );
+  }
   replaceOrInsert(
     /<meta property="og:site_name" content="[^"]*" \/>/,
     `<meta property="og:site_name" content="${escAttr(meta.brand)}" />`,

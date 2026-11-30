@@ -31,11 +31,19 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { buildSitemapXml, type SitemapData } from "../lib/catalog.js";
 import { buildSitemapIndex, siteBaseFromRequest } from "../lib/seo.js";
-import { getEffective, getEffectiveVersionKey, readRawText, writeRawText } from "../lib/store.js";
+import { getEffective, getEffectiveAdmin, getEffectiveVersionKey, readRawText, writeRawText } from "../lib/store.js";
 
 export const config = { maxDuration: 10 };
 
 const CACHE_CONTROL = "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400";
+
+/* Generated video SEO (2026-11-30): chunk XML now carries generated
+   video titles/descriptions, so chunks built before that change must
+   never be served. The filenames carry this suffix, so a content
+   formula change rebuilds the chunks; bump it whenever the chunk
+   content formula changes. Old versioned files are orphaned (the
+   established pattern — admin saves are infrequent). */
+const CHUNK_CONTENT_VERSION = "seo1";
 
 /* 1,000 video URLs per chunk: 3,672 videos → 4 chunks, each ~1 MB. */
 const CHUNK_VIDEOS = 1000;
@@ -57,13 +65,18 @@ const originSlug = (base: string): string => {
 const versionSlug = (version: string): string => version.replace(/[^0-9a-z-]/gi, "-");
 
 async function buildChunk(base: string, n: number): Promise<string> {
-  const eff = await getEffective();
+  const [eff, admin] = await Promise.all([getEffective(), getEffectiveAdmin()]);
   const slice = eff.videos.slice(n * CHUNK_VIDEOS, (n + 1) * CHUNK_VIDEOS);
+  /* tagCounts rides every chunk (even 1+, which carries no tag URLs):
+     the video SEO generator needs the full counts to rank each
+     video's tags. The brand comes from the admin texts, like the
+     video view's. */
+  const brand = admin.texts.siteName || "DESI PORN";
   const data: SitemapData =
     n === 0
-      ? { videos: slice, categories: eff.categories, creators: eff.creators, channels: eff.channels, tags: eff.tags }
-      : { videos: slice, categories: [], creators: [], channels: [], tags: [] };
-  return buildSitemapXml(base, data, { includeHeader: n === 0 });
+      ? { videos: slice, categories: eff.categories, creators: eff.creators, channels: eff.channels, tags: eff.tags, tagCounts: eff.tags }
+      : { videos: slice, categories: [], creators: [], channels: [], tags: [], tagCounts: eff.tags };
+  return buildSitemapXml(base, data, { includeHeader: n === 0, brand });
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -107,8 +120,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const version = getEffectiveVersionKey();
-  const blobPath = version ? `data/sitemap-${originSlug(base)}-${versionSlug(version)}-${n}.xml` : null;
-  const localFile = version ? `sitemap-${originSlug(base)}-${versionSlug(version)}-${n}.xml` : "";
+  const blobPath = version ? `data/sitemap-${originSlug(base)}-${versionSlug(version)}-${CHUNK_CONTENT_VERSION}-${n}.xml` : null;
+  const localFile = version ? `sitemap-${originSlug(base)}-${versionSlug(version)}-${CHUNK_CONTENT_VERSION}-${n}.xml` : "";
   let xml: string | null = null;
   let cacheState: "hit" | "miss" = "miss";
   if (blobPath) {

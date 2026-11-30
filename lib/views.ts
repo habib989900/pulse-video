@@ -445,7 +445,7 @@ export interface VideoView {
   trending: CardVideo[];
 }
 
-export function buildVideoView(eff: Effective, id: string): VideoView | null {
+export function buildVideoView(eff: Effective, id: string, brand: string): VideoView | null {
   const current = eff.videos.find((v) => v.id === id);
   if (!current) return null;
   const videos = eff.videos;
@@ -518,7 +518,7 @@ export function buildVideoView(eff: Effective, id: string): VideoView | null {
     return diversify(pool, 4, relSeed + 13, exclude);
   })();
   return {
-    video: toFullVideo(current),
+    video: toFullVideo(current, eff.tags, brand),
     upNext: upNext.map(toCardVideo),
     moreLikeThis: moreLikeThis.map(toCardVideo),
     tagTitleMatches: tagTitleMatches.map(toCardVideo),

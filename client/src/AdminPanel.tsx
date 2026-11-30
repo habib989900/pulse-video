@@ -736,7 +736,7 @@ export function AdminPanel({ initial, onSave, onReset, onExit, onOpenVideo, onOp
               </div>
               {(() => {
                 const base = window.location.origin && window.location.origin !== "null" ? `${window.location.origin}${window.location.pathname}` : "";
-                const sitemap = buildSitemapXml(base, eff);
+                const sitemap = buildSitemapXml(base, eff, { brand: st.texts.siteName || "DESI PORN" });
                 const robots = buildRobotsTxt(base);
                 const urlCount = 10 + eff.videos.length + eff.categories.length + eff.creators.length + eff.channels.length + eff.tags.length;
                 const dl = (name: string, text: string, type: string) => {

@@ -46,6 +46,13 @@ export type Video = {
   thumbnailUrl: string | null;
   seoTitle: string | null;
   seoDescription: string | null;
+  /* Per-video generated SEO (computed on the fly by buildVideoSeo,
+     never stored): the generated title/description/keywords for the
+     video page. Undefined on rows that never computed them (cards,
+     admin rows, listing rows). */
+  genTitle?: string | null;
+  genDescription?: string | null;
+  genKeywords?: string | null;
   featured: boolean;
   badgeNew: boolean;
   channel: string | null;
@@ -113,6 +120,11 @@ export type FullVideo = CardVideo & {
   seoDescription: string | null;
   tags: string[];
   seoTitle: string | null;
+  /* Generated SEO (computed on the fly by buildVideoSeo in
+     toFullVideo): the video page's title/description/keywords. */
+  genTitle: string;
+  genDescription: string;
+  genKeywords: string;
 };
 
 export function toCardVideo(v: Video): CardVideo {
@@ -138,14 +150,103 @@ export function toCardVideo(v: Video): CardVideo {
   };
 }
 
-export function toFullVideo(v: Video): FullVideo {
+export function toFullVideo(v: Video, tagCounts: { name: string; count: number }[], brand: string): FullVideo {
+  const gen = buildVideoSeo(v, tagCounts, brand);
   return {
     ...toCardVideo(v),
     description: v.description,
     seoDescription: v.seoDescription,
     tags: [...v.tags],
     seoTitle: v.seoTitle,
+    genTitle: gen.title,
+    genDescription: gen.description,
+    genKeywords: gen.keywords,
   };
+}
+
+/* ---------------- Per-video generated SEO (2026-11-30) ----------------
+   The video page's title, description and keywords are generated
+   from the video's own data — most popular tag + category + model —
+   instead of the raw title / description. One helper, used by the
+   server meta (lib/seo.ts), the video view (lib/views.ts) and the
+   video sitemap below, so all three can never drift apart. An
+   explicit per-video seoTitle/seoDescription still wins over the
+   generated values at the call sites — but only when it DIFFERS from
+   the video's own title/description (see explicitSeoTitle below:
+   the .xxx import copied title→seoTitle and description→
+   seoDescription on all 3,672 videos, so a verbatim copy is not an
+   override). Nothing is stored: the catalog payload is already at
+   the ~4 MB save limit, so this is computed on the fly only. */
+
+export type TagCount = { name: string; count: number };
+
+/* A stored per-video seoTitle/seoDescription counts as an explicit
+   admin override ONLY when it differs from the video's own
+   title/description. Verified live 2026-11-30: the .xxx import
+   copied title→seoTitle and description→seoDescription on all 3,672
+   videos, so a verbatim copy is an import artifact, not an override
+   — it must not block the generated SEO (the admin panel's own label
+   says "empty = falls back to title"). An admin who types a
+   DIFFERENT seoTitle/seoDescription in the panel still wins. */
+export function explicitSeoTitle(v: Video): string | null {
+  const t = (v.seoTitle ?? "").trim();
+  return t !== "" && t !== (v.title ?? "").trim() ? t : null;
+}
+
+export function explicitSeoDescription(v: Video): string | null {
+  const d = cleanDesc(v.seoDescription);
+  return d !== "" && d !== cleanDesc(v.description) ? d : null;
+}
+
+const capFirst = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+export function buildVideoSeo(
+  v: Video,
+  tagCounts: TagCount[],
+  brand: string,
+): { title: string; description: string; keywords: string } {
+  const counts = new Map<string, number>();
+  for (const t of tagCounts) {
+    const k = t.name.toLowerCase();
+    if (!counts.has(k)) counts.set(k, t.count);
+  }
+  /* Rank the video's tags by catalog count, desc, stable by source
+     order (ties keep the tag's position in v.tags). Tags missing
+     from the counts (or empty) count as 0 and sort last. */
+  const ranked = v.tags
+    .map((t) => t.trim())
+    .filter((t) => t !== "")
+    .map((name, i) => ({ name, count: counts.get(name.toLowerCase()) ?? 0, i }))
+    .sort((a, b) => b.count - a.count || a.i - b.i);
+  const catLower = v.category.toLowerCase();
+  /* The tag part: the most popular tag, unless it IS the category —
+     then the next most popular tag. If nothing is left, the tag part
+     is the category itself (never repeat the word). */
+  const tagPick = ranked.find((t) => t.name.toLowerCase() !== catLower) ?? ranked[0] ?? null;
+  const tagPart = tagPick ? capFirst(tagPick.name) : capFirst(v.category);
+  const catPart = capFirst(v.category);
+  /* Headline words: tag + category, collapsing to one word when the
+     tag part IS the category. */
+  const head = tagPart.toLowerCase() === catPart.toLowerCase() ? catPart : `${tagPart} ${catPart}`;
+  const model = v.models[0] || v.creator || null;
+  const withModel = model ? ` with ${model}` : "";
+  const title = `${head} Video${withModel} | ${brand}`;
+  const description = `Watch free ${head} video${withModel} in HD on ${brand} — streaming free, no signup needed.`;
+  /* Keywords: the most popular tag first, then the remaining tags
+     in source order, deduped case-insensitively, max 10. No tags →
+     the category. Tag spellings are kept as stored. */
+  const seen = new Set<string>();
+  const kws: string[] = [];
+  const pushKw = (name: string) => {
+    const k = name.toLowerCase();
+    if (!name || seen.has(k)) return;
+    seen.add(k);
+    kws.push(name);
+  };
+  if (ranked[0]) pushKw(ranked[0].name);
+  for (const t of v.tags) pushKw(t.trim());
+  const keywords = kws.length ? kws.slice(0, 10).join(", ") : v.category;
+  return { title, description, keywords };
 }
 
 export function toCreatorRow(c: { name: string; videos: number; followers: string; photo: string | null }): CreatorRow {
@@ -922,9 +1023,21 @@ export const isoDuration = (sec: number) => {
   return `PT${h ? `${h}H` : ""}${m ? `${m}M` : ""}${s || (!h && !m) ? `${s}S` : ""}`;
 };
 
-export type SitemapData = { videos: Video[]; categories: { name: string }[]; creators: { name: string }[]; channels: { name: string }[]; tags: { name: string; count: number }[] };
+export type SitemapData = {
+  videos: Video[];
+  categories: { name: string }[];
+  creators: { name: string }[];
+  channels: { name: string }[];
+  tags: { name: string; count: number }[];
+  /* Tag counts for the video SEO generator. Chunk 1+ carries no tag
+     URLs (they live in chunk 0) but its videos still need the full
+     counts to rank their tags — so the chunk builder passes the
+     effective catalog's tags here. Falls back to `tags` when absent
+     (the admin single-file download, where tags IS the full list). */
+  tagCounts?: { name: string; count: number }[];
+};
 
-export function buildSitemapXml(base: string, d: SitemapData, opts?: { includeHeader?: boolean }): string {
+export function buildSitemapXml(base: string, d: SitemapData, opts?: { includeHeader?: boolean; brand?: string }): string {
   const today = new Date().toISOString().slice(0, 10);
   /* A video's lastmod is its real date when known, otherwise the tag
      is omitted entirely: stamping every dateless video "today" would
@@ -956,7 +1069,7 @@ export function buildSitemapXml(base: string, d: SitemapData, opts?: { includeHe
     url("/channels", today, "weekly", "0.7"),
     url("/tags", today, "weekly", "0.7"),
   ];
-  for (const v of d.videos) out.push(url(`/video/${v.id}`, v.hasDate ? isoDateFromDays(v.days) : null, "weekly", "0.9", videoSitemapBlock(v)));
+  for (const v of d.videos) out.push(url(`/video/${v.id}`, v.hasDate ? isoDateFromDays(v.days) : null, "weekly", "0.9", videoSitemapBlock(v, d.tagCounts ?? d.tags, opts?.brand ?? "DESI PORN")));
   for (const c of d.categories) out.push(url(`/categories/${slugify(c.name)}`, today, "weekly", "0.7"));
   for (const c of d.creators) out.push(url(`/models/${slugify(c.name)}`, today, "weekly", "0.7"));
   for (const c of d.channels) out.push(url(`/channels/${slugify(c.name)}`, today, "weekly", "0.6"));
@@ -980,11 +1093,16 @@ export function buildSitemapXml(base: string, d: SitemapData, opts?: { includeHe
    player_loc and content_loc the same way. A signed/expiring
    storage file URL must never be used as content_loc. family_friendly
    is "no": the site declares an adult rating in its meta. */
-export function videoSitemapBlock(v: Video): string | null {
+export function videoSitemapBlock(v: Video, tagCounts: { name: string; count: number }[], brand = "DESI PORN"): string | null {
   const thumb = v.thumbnailUrl;
   if (!thumb || isVideoFileUrl(thumb) || !/^https?:\/\//i.test(thumb)) return null;
-  const title = v.title.replace(/\s+/g, " ").trim().slice(0, 100);
-  const desc = (cleanDesc(v.description).replace(/\s+/g, " ") || `Watch ${v.title} — streaming in HD on DESI PORN.`).slice(0, 2048);
+  /* Title/description are the same generated SEO the video page
+     itself serves (an explicit per-video seoTitle/seoDescription
+     still wins — but only when it differs from the title/
+     description; the import's verbatim copies do not count). */
+  const gen = buildVideoSeo(v, tagCounts, brand);
+  const title = (explicitSeoTitle(v) || gen.title).replace(/\s+/g, " ").trim().slice(0, 100);
+  const desc = (explicitSeoDescription(v) || gen.description).replace(/\s+/g, " ").trim().slice(0, 2048);
   const lines = [
     `    <video:thumbnail_loc>${xmlEsc(thumb)}</video:thumbnail_loc>`,
     `    <video:title>${xmlEsc(title)}</video:title>`,

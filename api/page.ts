@@ -97,7 +97,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     try {
       const found = await getVideoForPage(id);
       if (!found) return send404();
-      const meta = buildVideoPageMeta(siteBaseFromRequest(req), found.video, found.brand);
+      const meta = buildVideoPageMeta(siteBaseFromRequest(req), found.video, found.brand, found.tags);
       html = injectVideoMeta(shell, meta);
     } catch (err) {
       // Meta injection must never break the page: serve the plain

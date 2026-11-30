@@ -133,8 +133,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       case "video": {
         const id = qStr(req, "id", "");
         if (!id) return sendJson(res, 400, { error: "Missing video id" });
-        const eff = await getEffective();
-        const viewData = buildVideoView(eff, id);
+        /* The video view carries generated SEO (title/description/
+           keywords from the video's most popular tag + category +
+           model), which needs the admin brand — from the same warm
+           cache entry as the catalog, so no second Blob read. */
+        const [eff, admin] = await Promise.all([getEffective(), getEffectiveAdmin()]);
+        const viewData = buildVideoView(eff, id, admin.texts.siteName || "DESI PORN");
         if (!viewData) return sendJson(res, 404, { error: "Video not found" });
         return sendJson(res, 200, viewData);
       }

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type CardVideo, type CreatorRow, type ViewerState } from "./api";
 import { cardThumbUrl, fullThumbUrl, previewUrlFor } from "./thumb";
 import {
-  cleanDesc, DEFAULT_ADS, DEFAULT_BUTTONS, DEFAULT_SEO, DEFAULT_TEXTS, fmtDur, fmtViews, isVideoFileUrl,
+  cleanDesc, DEFAULT_ADS, DEFAULT_BUTTONS, DEFAULT_SEO, DEFAULT_TEXTS, explicitSeoDescription, explicitSeoTitle, fmtDur, fmtViews, isVideoFileUrl,
   isoDateTimeFromDays, isoDuration, parseAdminState, publicUrl, resolveEmbed, slugify, timeAgo,
 } from "../../lib/catalog";
 import type { AdCreative, AdminState, Video } from "../../lib/catalog";
@@ -2012,11 +2012,14 @@ function toVideo(c: CardVideo): Video {
   };
 }
 /* The video page's FullVideo carries the description/SEO text too. */
-function toFullVideo(c: CardVideo & { description?: string | null; seoDescription?: string | null; seoTitle?: string | null }): Video {
+function toFullVideo(c: CardVideo & { description?: string | null; seoDescription?: string | null; seoTitle?: string | null; genTitle?: string | null; genDescription?: string | null; genKeywords?: string | null }): Video {
   const v = toVideo(c);
   v.description = c.description ?? null;
   v.seoDescription = c.seoDescription ?? null;
   v.seoTitle = c.seoTitle ?? null;
+  v.genTitle = c.genTitle ?? null;
+  v.genDescription = c.genDescription ?? null;
+  v.genKeywords = c.genKeywords ?? null;
   return v;
 }
 
@@ -2380,7 +2383,7 @@ export function App() {
     const full = d.video;
     setCurrent((prev) => {
       if (prev && prev.id === full.id) {
-        return { ...prev, description: full.description ?? prev.description, seoDescription: full.seoDescription ?? prev.seoDescription, seoTitle: full.seoTitle ?? prev.seoTitle, tags: full.tags.length ? full.tags : prev.tags };
+        return { ...prev, description: full.description ?? prev.description, seoDescription: full.seoDescription ?? prev.seoDescription, seoTitle: full.seoTitle ?? prev.seoTitle, genTitle: full.genTitle ?? prev.genTitle, genDescription: full.genDescription ?? prev.genDescription, genKeywords: full.genKeywords ?? prev.genKeywords, tags: full.tags.length ? full.tags : prev.tags };
       }
       return toFullVideo(full);
     });
@@ -3299,7 +3302,7 @@ export function App() {
       legalView ? `${legalView === "terms" ? "Terms of Use" : legalView === "privacy" ? "Privacy Policy" : legalView === "dmca" ? "DMCA — Copyright Takedown" : legalView === "about" ? "About" : legalView === "contact" ? "Contact" : "2257 Records"} — ${brand}` :
       notFound ? `Page not found — ${brand}` :
       historyView ? `History | ${brand}` :
-      current ? (current.seoTitle || `${current.title} | ${brand}`) :
+      current ? (explicitSeoTitle(current) || current.genTitle || `${current.title} | ${brand}`) :
       listing ? (listing.kind === "feed"
         ? `${listing.name === "Trending" ? "Top Trending Videos" : listing.name === "Top rated" ? "Top Rated Collection" : listing.name === "New" ? "Just Added Videos" : listing.name === "Recommended" ? "Recommended Videos" : "Longest Videos"} | ${brand}`
         : listing.kind === "tag" ? `Tag: ${listing.name} — Videos | ${brand}`
@@ -3364,7 +3367,7 @@ export function App() {
 
     let desc = seo.metaDescription;
     if (current) {
-      desc = cleanDesc(current.seoDescription) || cleanDesc(current.description) ||
+      desc = explicitSeoDescription(current) || current.genDescription || cleanDesc(current.description) ||
         `${current.title} — watch in HD on ${brand}. ${current.category} video${current.creator ? ` featuring ${current.creator}` : ""}${current.tags.length ? `. Tags: ${current.tags.slice(0, 6).join(", ")}` : ""}.`;
     } else if (listing) {
       const n = listingQ.data?.total ?? 0;
@@ -3390,7 +3393,7 @@ export function App() {
     /* Meta descriptions are capped at ~160 chars (Google truncates longer
        ones); the full text still feeds the JSON-LD description below. */
     const metaDesc = desc.length > 160 ? `${desc.slice(0, 157).trimEnd()}…` : desc;
-    const ogTitle = current ? (current.seoTitle || current.title) : (seo.ogTitle || document.title);
+    const ogTitle = current ? (explicitSeoTitle(current) || current.genTitle || current.title) : (seo.ogTitle || document.title);
     const ogDesc = current ? desc : (seo.ogDescription || desc);
     /* A video-file thumbnail (preview.mp4) is not a share image —
        social crawlers reject it — so it is left out of og:image and
@@ -3399,7 +3402,9 @@ export function App() {
        static og:image in index.html survives this effect's rewrite. */
     const ogImage = current?.thumbnailUrl && !isVideoFileUrl(current.thumbnailUrl) ? current.thumbnailUrl : publicUrl(base, "/og-image.png");
     setMeta("name", "description", metaDesc);
-    setMeta("name", "keywords", seo.metaKeywords);
+    /* Per-video keywords (from the video's tags); every other view
+       keeps the admin site-wide keywords. */
+    setMeta("name", "keywords", current ? (current.genKeywords || seo.metaKeywords) : seo.metaKeywords);
     setMeta("name", "robots", noindex ? "noindex, nofollow" : "index, follow, max-image-preview:large");
     setMeta("property", "og:type", current ? "video.other" : "website");
     setMeta("property", "og:site_name", brand);
@@ -3432,7 +3437,9 @@ export function App() {
       const embSrc = current.embedUrl ? resolveEmbed(current.embedUrl) : null;
       graph.push({
         "@type": "VideoObject",
-        name: current.title,
+        /* Same generated title/description the server serves (the
+           JSON-LD name is the page title, not the raw video title). */
+        name: explicitSeoTitle(current) || current.genTitle || current.title,
         description: desc,
         url: pageUrl,
         inLanguage: "en",
@@ -4602,8 +4609,19 @@ export function App() {
             then gets pushed down as they render above it. Mounting it
             only once the content above it is settled means it never
             moves. On a failed fetch it still shows (isError), so the
-            footer is never missing forever. */}
-        {(siteQ.data || siteQ.isError) && (
+            footer is never missing forever.
+            PageSpeed 2026-11-29 (21:50, Production): the same thing
+            now happens on a video deep link — mobile video CLS 0.183,
+            sole source the footer. siteQ resolves before videoQ, so
+            the footer paints in the viewport during route-loading,
+            then the whole video page (player, tags, Up next, More
+            like this, Because, Trending) mounts above it and pushes
+            it down. On a video route the footer therefore also waits
+            for videoQ to settle (data or error); it then mounts below
+            the settled content and never moves. A missing video still
+            settles videoQ (success with no video / error), so the
+            footer still shows. */}
+        {(siteQ.data || siteQ.isError) && (!videoId || videoQ.data || videoQ.isError) && (
         <footer className="mt-12 border-t border-[var(--border)] pt-5 text-[13px] text-[var(--dim)]">
           <nav className="flex flex-wrap gap-x-6 gap-y-2" aria-label="Footer">
             <a  href={routeForTab("categories")}  onClick={(e) => { e.preventDefault(); goTab("categories"); }} className="py-1">Categories</a>
